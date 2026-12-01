@@ -1364,7 +1364,18 @@ function renderDateSheet(){
   </div>
   <div id="dsDownloadStatus" style="margin-top:8px;"></div>`;
 }
-let dsRecClass = '', dsRecSession = 'All', dsRecTerm = 'All';
+let dsRecClass = '', dsRecSession = 'All', dsRecTerm = 'All', dsRecEditId = '';
+function dsRecRefresh(){ const w = document.getElementById('dsRecWrap'); if(w) w.innerHTML = dsRecordsHTML(); }
+function dsRecEditStart(id){ dsRecEditId = id; dsRecRefresh(); const i = document.getElementById('dsRecDate'); if(i) i.focus(); }      // only the date of this row becomes editable, right here
+function dsRecEditCancel(){ dsRecEditId = ''; dsRecRefresh(); }
+async function dsRecEditSave(id){
+  const i = document.getElementById('dsRecDate'), v = i ? i.value : '';
+  if(!v){ alert('Choose the date first.'); return; }
+  const d = DB.datesheet.find(x=>x.id === id); if(!d){ dsRecEditCancel(); return; }
+  d.date = v;                                           // reporting time and timings stay exactly as they are
+  await setData('datesheet', DB.datesheet);
+  dsRecEditId = ''; dsRecRefresh(); renderDateSheet();
+}
 function dsRecFilter(){ return DB.datesheet.filter(d=>d.className===dsRecClass && (dsRecSession==='All' || d.session===dsRecSession) && (dsRecTerm==='All' || (dsRecTerm==='(not set)' ? !d.term : d.term===dsRecTerm))); }
 async function dsRecApplyTimes(){
   const g = id => (document.getElementById(id).value || '').trim(), arr = g('dsRecArr'), st = g('dsRecStart'), en = g('dsRecEnd'), rows = dsRecFilter();
@@ -1405,10 +1416,16 @@ function dsRecordsHTML(){
       <button type="button" class="tag-btn" onclick="dsRecApplyTimes()">Apply to all ${rows.length} papers shown</button></div>` : ''}
     ${rows.length ? `<table>
       <tr><th class="mono">Session</th><th>Term</th><th>Class</th><th>Subject</th><th class="mono">Date</th><th class="mono">Reporting</th><th class="mono">Timings</th><th></th></tr>
-      ${rows.map(d=>`<tr><td class="mono">${esc(d.session||'-')}</td><td>${esc(d.term||'-')}</td><td>${esc(d.className)}</td><td>${esc(d.subject)}</td><td class="mono">${fmtDate(d.date)}</td><td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td><td><button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="editDatesheetEntry('${esc(d.id)}')">Edit</button> <button class="tag-btn danger" style="padding:4px 10px;font-size:12px;" onclick="deleteDatesheetEntry('${esc(d.id)}')">Remove</button></td></tr>`).join('')}
+      ${rows.map(d=>{ const ed = d.id === dsRecEditId;
+        return `<tr${ed?' style="background:#f3f7ff;"':''}><td class="mono">${esc(d.session||'-')}</td><td>${esc(d.term||'-')}</td><td>${esc(d.className)}</td><td>${esc(d.subject)}</td>
+        <td class="mono">${ed ? `<input type="date" id="dsRecDate" value="${esc(d.date||'')}" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;" onkeydown="if(event.key==='Enter')dsRecEditSave('${esc(d.id)}')">` : fmtDate(d.date)}</td>
+        <td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td>
+        <td style="white-space:nowrap;">${ed ? `<button class="btn-gold" style="padding:4px 12px;font-size:12px;" onclick="dsRecEditSave('${esc(d.id)}')">&#10003; Save</button> <button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditCancel()">Cancel</button> <a href="#" style="font-size:11px;" title="Change subject, time, term or session" onclick="dsRecEditCancel();editDatesheetEntry('${esc(d.id)}');return false;">more&hellip;</a>`
+          : `<button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditStart('${esc(d.id)}')">Edit</button> <button class="tag-btn danger" style="padding:4px 10px;font-size:12px;" onclick="deleteDatesheetEntry('${esc(d.id)}')">Remove</button>`}</td></tr>`; }).join('')}
     </table>` : '<div class="empty">No entries for this selection.</div>'}`;
 }
 function setDsRec(kind, v){
+  dsRecEditId = '';
   if(kind === 'class'){ dsRecClass = v; dsRecSession = 'All'; dsRecTerm = 'All'; }
   else if(kind === 'session'){ dsRecSession = v; dsRecTerm = 'All'; }
   else dsRecTerm = v;
