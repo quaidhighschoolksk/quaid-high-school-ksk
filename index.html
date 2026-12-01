@@ -1369,12 +1369,48 @@ function dsRecRefresh(){ const w = document.getElementById('dsRecWrap'); if(w) w
 function dsRecEditStart(id){ dsRecEditId = id; dsRecRefresh(); const i = document.getElementById('dsRecDate'); if(i) i.focus(); }      // only the date of this row becomes editable, right here
 function dsRecEditCancel(){ dsRecEditId = ''; dsRecRefresh(); }
 async function dsRecEditSave(id){
-  const i = document.getElementById('dsRecDate'), v = i ? i.value : '';
+  const g = i => document.getElementById(i), v = g('dsRecDate') ? g('dsRecDate').value : '';
   if(!v){ alert('Choose the date first.'); return; }
   const d = DB.datesheet.find(x=>x.id === id); if(!d){ dsRecEditCancel(); return; }
-  d.date = v;                                           // reporting time and timings stay exactly as they are
+  const ns = g('dsRecSess') ? g('dsRecSess').value.trim() : (d.session || ''), nt = g('dsRecTermSel') ? g('dsRecTermSel').value : (d.term || '');
+  if(!ns){ alert('Session / Year cannot be empty.'); return; }
+  const changed = ns !== (d.session || '') || nt !== (d.term || ''), keep = g('dsRecKeep') && g('dsRecKeep').checked;
+  if(changed && keep){
+    DB.datesheet.push(Object.assign({}, d, { id:uid(), date:v, session:ns, term:nt }));      // the old entry stays exactly as it was
+    dsFlash = 'Saved as a new entry for ' + esc(ns) + (nt ? ', ' + esc(nt) : '') + '. The old entry is unchanged.';
+  } else { d.date = v; d.session = ns; d.term = nt; }
   await setData('datesheet', DB.datesheet);
+  if(changed){ dsRecClass = d.className; if(dsRecSession !== 'All') dsRecSession = ns; if(dsRecTerm !== 'All') dsRecTerm = nt || '(not set)'; }
   dsRecEditId = ''; dsRecRefresh(); renderDateSheet();
+}
+async function dsRecApplyTermSession(){
+  const rows = dsRecFilter(); if(!rows.length){ alert('There are no papers in this selection.'); return; }
+  const t = document.getElementById('dsRecTermSet').value, ss = (document.getElementById('dsRecSessSet').value || '').trim();
+  if(t === '__keep' && !ss){ alert('Choose a Term or type a Session / Year first.'); return; }
+  const what = [t !== '__keep' ? 'Term = ' + (t || 'not set') : '', ss ? 'Session = ' + ss : ''].filter(Boolean).join(' and ');
+  if(!confirm('Set ' + what + ' for all ' + rows.length + ' papers shown (Class ' + dsRecClass + ')?')) return;
+  rows.forEach(d=>{ if(t !== '__keep') d.term = t; if(ss) d.session = ss; });
+  await setData('datesheet', DB.datesheet);
+  if(t !== '__keep' && dsRecTerm !== 'All') dsRecTerm = t || '(not set)';
+  if(ss && dsRecSession !== 'All') dsRecSession = ss;
+  dsFlash = 'Updated ' + rows.length + ' papers: ' + esc(what) + '.';
+  renderDateSheet(); dsRecRefresh();
+}
+function dsPrintPageHTML(rows, last){
+  const r0 = rows[0], title = 'Exam Date Sheet' + (r0.term ? ' \u2014 ' + r0.term : '');
+  const day = d=>{ try{ return new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday:'long' }); }catch(e){ return ''; } };
+  return `<div style="${last?'':'page-break-after:always;'}">${schoolBrandHTML(title)}
+    <p style="margin:8px 0;font-weight:700;">Class: ${esc(r0.className)} &nbsp;|&nbsp; Session: ${esc(r0.session||'-')}${r0.term ? ' &nbsp;|&nbsp; ' + esc(r0.term) : ''}</p>
+    <table><tr><th>Subject</th><th class="mono">Date</th><th>Day</th><th class="mono">Reporting Time</th><th class="mono">Timings</th></tr>
+    ${rows.map(d=>`<tr><td>${esc(d.subject)}</td><td class="mono">${fmtDate(d.date)}</td><td>${esc(day(d.date))}</td><td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td></tr>`).join('')}</table></div>`;
+}
+function dsRecPrint(kind){
+  let list = kind === 'class' ? dsRecFilter() : DB.datesheet.filter(d=>(dsRecSession==='All' || d.session===dsRecSession) && (dsRecTerm==='All' || (dsRecTerm==='(not set)' ? !d.term : d.term===dsRecTerm)));
+  if(!list.length){ alert('There is nothing to print for this selection.'); return; }
+  const groups = {};
+  list.forEach(d=>{ const k = d.className + '|' + (d.session || '') + '|' + (d.term || ''); (groups[k] = groups[k] || []).push(d); });
+  const keys = Object.keys(groups).sort((a,b)=>{ const A = a.split('|'), B = b.split('|'); return CLASS_LIST.indexOf(A[0]) - CLASS_LIST.indexOf(B[0]) || B[1].localeCompare(A[1]) || A[2].localeCompare(B[2]); });
+  printHTML(keys.map((k,i)=>dsPrintPageHTML(groups[k].sort((a,b)=>new Date(a.date)-new Date(b.date)), i === keys.length - 1)).join(''));
 }
 function dsRecFilter(){ return DB.datesheet.filter(d=>d.className===dsRecClass && (dsRecSession==='All' || d.session===dsRecSession) && (dsRecTerm==='All' || (dsRecTerm==='(not set)' ? !d.term : d.term===dsRecTerm))); }
 async function dsRecApplyTimes(){
@@ -1413,14 +1449,25 @@ function dsRecordsHTML(){
         <div class="field" style="margin:0;"><label>Paper starts</label><input id="dsRecStart" value="${esc(rows[0].time || DS_DEF.start)}"></div>
         <div class="field" style="margin:0;"><label>Paper ends</label><input id="dsRecEnd" value="${esc(rows[0].endTime || DS_DEF.end)}"></div>
       </div>
-      <button type="button" class="tag-btn" onclick="dsRecApplyTimes()">Apply to all ${rows.length} papers shown</button></div>` : ''}
+      <button type="button" class="tag-btn" onclick="dsRecApplyTimes()">Apply to all ${rows.length} papers shown</button></div>
+    <div style="border:1px solid var(--line);border-radius:8px;background:#f7f9fc;padding:10px 12px;margin:0 0 12px;">
+      <b>Set the Term and Session for all ${rows.length} papers shown</b> <small style="color:var(--muted);">(leave a box as it is to keep that value)</small>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:8px 0;">
+        <div class="field" style="margin:0;"><label>Term</label><select id="dsRecTermSet"><option value="__keep">&mdash; keep as it is &mdash;</option>${DS_TERMS.map(t=>`<option>${t}</option>`).join('')}<option value="">&mdash; not set &mdash;</option></select></div>
+        <div class="field" style="margin:0;"><label>Session / Year</label><input id="dsRecSessSet" placeholder="keep as it is"></div>
+      </div>
+      <button type="button" class="tag-btn" onclick="dsRecApplyTermSession()">Set for all ${rows.length} papers shown</button></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">
+      <button type="button" class="btn-gold" onclick="dsRecPrint('class')">&#128424; Print Class ${esc(dsRecClass)} date sheet</button>
+      <button type="button" class="tag-btn" onclick="dsRecPrint('all')">Print all classes (one page for each class)</button>
+    </div>` : ''}
     ${rows.length ? `<table>
       <tr><th class="mono">Session</th><th>Term</th><th>Class</th><th>Subject</th><th class="mono">Date</th><th class="mono">Reporting</th><th class="mono">Timings</th><th></th></tr>
       ${rows.map(d=>{ const ed = d.id === dsRecEditId;
-        return `<tr${ed?' style="background:#f3f7ff;"':''}><td class="mono">${esc(d.session||'-')}</td><td>${esc(d.term||'-')}</td><td>${esc(d.className)}</td><td>${esc(d.subject)}</td>
+        return `<tr${ed?' style="background:#f3f7ff;"':''}><td class="mono">${ed ? `<input id="dsRecSess" value="${esc(d.session||'')}" style="width:70px;padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;">` : esc(d.session||'-')}</td><td>${ed ? `<select id="dsRecTermSel" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;"><option value="" ${!d.term?'selected':''}>&mdash;</option>${DS_TERMS.map(t=>`<option ${d.term===t?'selected':''}>${t}</option>`).join('')}</select>` : esc(d.term||'-')}</td><td>${esc(d.className)}</td><td>${esc(d.subject)}</td>
         <td class="mono">${ed ? `<input type="date" id="dsRecDate" value="${esc(d.date||'')}" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;" onkeydown="if(event.key==='Enter')dsRecEditSave('${esc(d.id)}')">` : fmtDate(d.date)}</td>
         <td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td>
-        <td style="white-space:nowrap;">${ed ? `<button class="btn-gold" style="padding:4px 12px;font-size:12px;" onclick="dsRecEditSave('${esc(d.id)}')">&#10003; Save</button> <button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditCancel()">Cancel</button> <a href="#" style="font-size:11px;" title="Change subject, time, term or session" onclick="dsRecEditCancel();editDatesheetEntry('${esc(d.id)}');return false;">more&hellip;</a>`
+        <td style="white-space:nowrap;">${ed ? `<button class="btn-gold" style="padding:4px 12px;font-size:12px;" onclick="dsRecEditSave('${esc(d.id)}')">&#10003; Save</button> <label style="font-size:11px;font-weight:400;display:inline-flex;gap:3px;align-items:center;" title="Only matters if you change the Term or Session"><input type="checkbox" id="dsRecKeep" style="width:auto;" checked> keep old as it was</label> <button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditCancel()">Cancel</button> <a href="#" style="font-size:11px;" title="Change subject, time, term or session" onclick="dsRecEditCancel();editDatesheetEntry('${esc(d.id)}');return false;">more&hellip;</a>`
           : `<button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditStart('${esc(d.id)}')">Edit</button> <button class="tag-btn danger" style="padding:4px 10px;font-size:12px;" onclick="deleteDatesheetEntry('${esc(d.id)}')">Remove</button>`}</td></tr>`; }).join('')}
     </table>` : '<div class="empty">No entries for this selection.</div>'}`;
 }
