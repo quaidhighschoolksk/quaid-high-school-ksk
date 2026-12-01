@@ -248,11 +248,15 @@
     #printArea{ display:block !important; position:static; width:100%; padding:20px; }
     #printArea:has(.idcard-sheet){ padding:0; }
     #printArea:has(.pg-stu-sheet){ padding:0; }
+    #printArea:has(.pg-land){ padding:0; }
+    #printArea .pg-land{ page:land; }
+    #printArea .pg-land .pg-stu-sheet{ page:auto; }
     #printArea .pg-stu-sheet{ page:stu; }
     #printArea .idcard-sheet{ page:cards; grid-template-columns:repeat(2,86mm); gap:2.5mm 4mm; justify-content:center; }
   }
   @page cards{ size:A4 portrait; margin:6mm; }
   @page stu{ size:A4 portrait; margin:8mm; }
+  @page land{ size:A4 landscape; margin:8mm; }
   @media(max-width:640px){
     .row-2{grid-template-columns:1fr;}
   }
@@ -857,15 +861,19 @@ function studentPhotoHTML(photo, w, h){
 }
 
 let legitimatePrintInProgress = false;
-function printHTML(html){
+let printRotate = false;
+try{ printRotate = localStorage.getItem('qhs_print_rotate') === '1'; }catch(e){}
+function setPrintRotate(v){ printRotate = !!v; try{ localStorage.setItem('qhs_print_rotate', v ? '1' : '0'); }catch(e){} document.querySelectorAll('.rot-chk').forEach(e=>{ e.checked = printRotate; }); }
+function rotateCheckHTML(){ return `<label style="display:inline-flex;gap:6px;align-items:center;font-weight:600;cursor:pointer;" title="Only the printed page / PDF is turned sideways; the screen stays as it is."><input type="checkbox" class="rot-chk" style="width:auto;" ${printRotate?'checked':''} onchange="setPrintRotate(this.checked)"> &#8635; Rotate (landscape) when printing</label>`; }
+function printHTML(html, landscape){
   const area = document.getElementById('printArea');
   legitimatePrintInProgress = true;
-  area.innerHTML = html;
+  area.innerHTML = landscape ? '<div class="pg-land">' + html + '</div>' : html;
   window.print();
   setTimeout(()=>{ legitimatePrintInProgress = false; }, 1000);
 }
 
-async function downloadElementAsPDF(elementId, filename, statusElId){
+async function downloadElementAsPDF(elementId, filename, statusElId, landscape){
   const statusEl = statusElId ? document.getElementById(statusElId) : null;
   const el = document.getElementById(elementId);
   if(!el){ if(statusEl) statusEl.innerHTML = '<div class="msg-err">Nothing to download yet.</div>'; return; }
@@ -878,8 +886,15 @@ async function downloadElementAsPDF(elementId, filename, statusElId){
     const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
     const imgData = canvas.toDataURL('image/jpeg', 0.95);
     const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({ orientation: canvas.width > canvas.height ? 'landscape' : 'portrait', unit: 'pt', format: [canvas.width, canvas.height] });
-    pdf.addImage(imgData, 'JPEG', 0, 0, canvas.width, canvas.height);
+    let pdf;
+    if(landscape){            // A4 sideways page, the picture scaled to fit and centred
+      pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+      const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight(), m = 20, k = Math.min((pw - 2*m) / canvas.width, (ph - 2*m) / canvas.height), w = canvas.width * k, h = canvas.height * k;
+      pdf.addImage(imgData, 'JPEG', (pw - w) / 2, m, w, h);
+    } else {
+      pdf = new jsPDF({ orientation: canvas.width > canvas.height ? 'landscape' : 'portrait', unit: 'pt', format: [canvas.width, canvas.height] });
+      pdf.addImage(imgData, 'JPEG', 0, 0, canvas.width, canvas.height);
+    }
     pdf.save(filename.endsWith('.pdf') ? filename : filename + '.pdf');
     if(statusEl) statusEl.innerHTML = '';
   }catch(err){
@@ -917,6 +932,7 @@ async function loadAll(){
   DB.students      = await getData('students', []);
   DB.admissions    = await getData('admissions', []);
   DB.datesheet     = await getData('datesheet', []);
+  DB.dsFormat      = await getData('dsformat', {});
   DB.results       = await getData('results', []);
   DB.enrollments   = await getData('enrollments', []);
   DB.classSubjects = await getData('classSubjects', DEFAULT_CLASS_SUBJECTS);
@@ -1340,6 +1356,113 @@ function dsScope(){
   const rows = inScope.filter(d=> !showTerms || (d.term || '') === dsTermFilter).sort((a,b)=> new Date(a.date)-new Date(b.date));
   return { classes, present, showTerms, rows };
 }
+/* ---------------- DATE SHEET FORMATTING (same idea as the syllabus format bar) ---------------- */
+const DSF_COLS = [['session','Session'],['class','Class'],['subject','Subject'],['date','Date'],['day','Day (printed sheets)'],['reporting','Reporting Time'],['timing','Timings']];
+const DSF_PUB = ['session','class','subject','date','reporting','timing'], DSF_PRINT = ['subject','date','day','reporting','timing'];
+let dsfOn = false, dsfSel = {}, dsfT = 'body', dsfAdd = false, dsfTimer = null, dsLast = null;
+function dsfNew(){ return { school:{}, title:{}, info:{}, head:{}, body:{}, cols:{}, rows:{} }; }
+function dsfNorm(x){ const n = dsfNew(); if(x) Object.keys(n).forEach(k=>{ n[k] = Object.assign({}, x[k] || {}); }); return n; }
+function dsfF(){ if(!DB.dsFormat || !DB.dsFormat.cols) DB.dsFormat = dsfNorm(DB.dsFormat); return DB.dsFormat; }
+function dsfSave(){ clearTimeout(dsfTimer); dsfTimer = setTimeout(()=>{ setData('dsformat', dsfF()); }, 600); }
+function dsfKeys(){ const ks = Object.keys(dsfSel); return ks.length ? ks : [dsfT]; }
+function dsfGet(t, w){
+  const F = dsfF(), p = t.indexOf('col:') === 0 ? ['cols', t.slice(4)] : (t.indexOf('row:') === 0 ? ['rows', t.slice(4)] : [null, t]);
+  if(p[0]) return w ? (F[p[0]][p[1]] = F[p[0]][p[1]] || {}) : (F[p[0]][p[1]] || {});
+  return w ? (F[t] = F[t] || {}) : (F[t] || {});
+}
+function dsfDefBold(t){ return t === 'school' || t === 'title' || t === 'head' || t === 'info'; }
+function dsfCssOnly(f){      // only what was changed, so the normal look stays when nothing is set
+  f = f || {}; let c = '';
+  if(f.family && PG_SB_FONT_CSS[f.family]) c += 'font-family:' + PG_SB_FONT_CSS[f.family] + ';';
+  if(f.size && f.size !== 'auto') c += 'font-size:' + f.size + 'pt;';
+  if(f.bold !== undefined) c += 'font-weight:' + (f.bold ? 700 : 400) + ';';
+  if(f.italic) c += 'font-style:italic;';
+  if(f.underline) c += 'text-decoration:underline;';
+  if(f.color) c += 'color:' + f.color + ';';
+  if(f.bg) c += 'background:' + f.bg + ';';
+  if(f.align) c += 'text-align:' + f.align + ';';
+  return c;
+}
+function dsfFmt(k, v){ dsfKeys().forEach(t=>{ const c = dsfGet(t, true); if(v === '' || v === null) delete c[k]; else c[k] = v; }); dsfSave(); renderDateSheet(); }
+function dsfToggle(k){ const t0 = dsfKeys()[0], c0 = dsfGet(t0, false), cur = c0[k] === undefined ? (k === 'bold' ? dsfDefBold(t0) : false) : !!c0[k]; dsfFmt(k, !cur); }
+function dsfReset(){ const F = dsfF(); dsfKeys().forEach(t=>{ if(t.indexOf('col:') === 0) delete F.cols[t.slice(4)]; else if(t.indexOf('row:') === 0) delete F.rows[t.slice(4)]; else F[t] = {}; }); dsfSave(); renderDateSheet(); }
+function dsfPick(t, ev){
+  const multi = (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) || dsfAdd;
+  if(multi){ const cur = Object.keys(dsfSel).length ? Object.assign({}, dsfSel) : (function(){ const o = {}; o[dsfT] = true; return o; })(); if(cur[t]) delete cur[t]; else cur[t] = true; dsfSel = cur; }
+  else if(!(dsfSel[t] && Object.keys(dsfSel).length > 1)){ dsfSel = {}; dsfSel[t] = true; }
+  const ks = Object.keys(dsfSel); dsfT = ks.length ? ks[ks.length - 1] : 'body';
+  renderDateSheet();
+}
+function dsfSelectAll(kind){
+  dsfSel = {};
+  if(kind === 'cols') DSF_COLS.forEach(c=>{ dsfSel['col:' + c[0]] = true; });
+  else if(dsLast) dsLast.rows.forEach(r=>{ dsfSel['row:' + r.id] = true; });
+  const ks = Object.keys(dsfSel); dsfT = ks.length ? ks[ks.length - 1] : 'body'; renderDateSheet();
+}
+function dsfClear(){ dsfSel = {}; dsfT = 'body'; renderDateSheet(); }
+function dsfMode(){ dsfOn = isAdmin ? !dsfOn : false; dsfSel = {}; dsfT = 'body'; renderDateSheet(); }
+function dsfAddMode(){ dsfAdd = !dsfAdd; renderDateSheet(); }
+function dsfToolbarHTML(rows){
+  const keys = dsfKeys(), T = keys[0], c = dsfGet(T, false), many = keys.length > 1;
+  const B = c.bold === undefined ? dsfDefBold(T) : !!c.bold, I = !!c.italic, U = !!c.underline, al = c.align || '', cv = c.color || '#000000', bv = c.bg || '#ffffff';
+  const sel = 'padding:5px;border:1px solid var(--line);border-radius:6px;', tg = (on, label, fn, title) => `<button type="button" title="${title}" class="tag-btn ${on?'':'ghost'}" style="min-width:34px;padding:4px 8px;" onclick="${fn}">${label}</button>`;
+  const whole = [['school','School name'],['title','Heading line'],['info','Class / Session line'],['head','Table header row'],['body','All rows (body)']];
+  const sizes = ['8','9','10','11','12','13','14','16','18','20','22','24','26','28','32'];
+  const opt = (v, label) => `<option value="${esc(v)}" ${!many && T === v ? 'selected' : ''}>${esc(label)}</option>`;
+  return `<div style="border:1px solid var(--line);border-radius:8px;background:#f7f9fc;padding:8px 10px;margin:0 0 12px;">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+      <b style="font-size:13px;">Format:</b>
+      <select style="${sel}max-width:240px;" onchange="dsfSel={};dsfT=this.value;renderDateSheet()">${many ? `<option value="" selected>${keys.length} parts selected</option>` : ''}
+        <optgroup label="Whole sections">${whole.map(x=>opt(x[0], x[1])).join('')}</optgroup>
+        <optgroup label="Columns">${DSF_COLS.map(x=>opt('col:' + x[0], 'Column: ' + x[1])).join('')}</optgroup>
+        <optgroup label="One row only">${rows.map(r=>opt('row:' + r.id, 'Row: ' + r.subject)).join('')}</optgroup></select>
+      <select title="Font" style="${sel}" onchange="dsfFmt('family',this.value)">${PG_SB_FONTS.map(x=>`<option value="${x[0]}" ${(c.family||'')===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select>
+      <select title="Size" style="${sel}" onchange="dsfFmt('size',this.value)"><option value="" ${!c.size?'selected':''}>Default size</option>${sizes.map(z=>`<option value="${z}" ${c.size===z?'selected':''}>${z} pt</option>`).join('')}</select>
+      <label title="Font colour" style="display:inline-flex;align-items:center;gap:3px;font-weight:700;"><span style="border-bottom:3px solid ${cv};line-height:1;">A</span><input type="color" value="${cv}" style="width:30px;height:26px;padding:0;border:1px solid var(--line);" onchange="dsfFmt('color',this.value)"></label>
+      <label title="Highlight / fill colour" style="display:inline-flex;align-items:center;gap:3px;font-weight:700;"><span style="background:${bv};border:1px solid var(--line);padding:0 4px;">&#9679;</span><input type="color" value="${bv}" style="width:30px;height:26px;padding:0;border:1px solid var(--line);" onchange="dsfFmt('bg',this.value)"></label>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;">
+      ${tg(B,'<b>B</b>',"dsfToggle('bold')",'Bold')}${tg(I,'<i>I</i>',"dsfToggle('italic')",'Italic')}${tg(U,'<u>U</u>',"dsfToggle('underline')",'Underline')}
+      <span style="width:8px;"></span>
+      ${tg(al==='left','&#8676;',"dsfFmt('align','left')",'Align left')}${tg(al==='center','&#8801;',"dsfFmt('align','center')",'Centre')}${tg(al==='right','&#8677;',"dsfFmt('align','right')",'Align right')}${tg(al==='justify','&#9776;',"dsfFmt('align','justify')",'Justify')}
+      <span style="width:8px;"></span>
+      <button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="dsfSelectAll('cols')">All columns</button><button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="dsfSelectAll('rows')">All rows</button>
+      ${tg(dsfAdd,'&#65291; Multi-select',"dsfAddMode()",'Turn on to add more parts with every click (for phones). On a computer hold Ctrl or Shift and click.')}
+      ${many ? `<button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="dsfClear()">Clear selection</button>` : ''}
+      <button type="button" class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsfReset()">Reset this</button>
+    </div>
+    <small style="color:var(--muted);display:block;margin-top:6px;"><b>Click</b> a column heading, a row, the school name, the heading line or the Class / Session line to choose it. Hold <b>Ctrl / Shift</b> (or switch on <b>Multi-select</b>) to choose several, then set font, size, colour, fill, bold / italic / underline and alignment once. It applies to the printed date sheet too, for every class.</small></div>`;
+}
+function dsBrandHTML(subtitle, plain){
+  const F = dsfF(), on = dsfOn && !plain, ev = t => on ? ` data-dsf="${t}" onmousedown="dsfPick('${t}',event)"` : '', ol = t => (on && dsfSel[t]) ? 'outline:2px solid #2a6df4;' : '', cur = on ? 'cursor:pointer;' : '';
+  return `<div style="display:flex;align-items:center;gap:10px;border-bottom:2px solid var(--navy-900);padding-bottom:10px;margin-bottom:14px;">
+    <img src="${SCHOOL_LOGO}" alt="Quaid High School KSK Logo" style="width:34px;height:auto;flex:none;">
+    <div style="flex:1;">
+      <div${ev('school')} style="font-family:'Playfair Display',serif;font-weight:700;font-size:16px;color:var(--navy-900);${cur}${dsfCssOnly(F.school)}${ol('school')}">Quaid High School KSK</div>
+      ${subtitle ? `<div${ev('title')} style="font-size:11px;color:var(--gold-dark);text-transform:uppercase;letter-spacing:.08em;${cur}${dsfCssOnly(F.title)}${ol('title')}">${esc(subtitle)}</div>` : ''}
+    </div></div>`;
+}
+function dsfTableHTML(rows, cols, plain){
+  const F = dsfF(), on = dsfOn && !plain, mono = { session:1, date:1, reporting:1, timing:1 };
+  const day = d=>{ try{ return new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday:'long' }); }catch(e){ return ''; } };
+  const val = { session:d=>esc(d.session||'-'), class:d=>esc(d.className), subject:d=>esc(d.subject), date:d=>fmtDate(d.date), day:d=>esc(day(d.date)), reporting:d=>esc(d.arrivalTime||'-'), timing:d=>esc(d.time||'-') + (d.endTime ? ' to ' + esc(d.endTime) : '') };
+  const label = {}; DSF_COLS.forEach(x=>{ label[x[0]] = x[0] === 'day' ? 'Day' : x[1]; });
+  const ol = '2px solid #2a6df4';
+  return `<table>
+    <tr>${cols.map(c=>{ const colAl = (F.cols[c] || {}).align ? { align:F.cols[c].align } : {}; return `<th class="${mono[c]?'mono':''}"${on ? ` data-dsf="col:${c}" onmousedown="dsfPick('col:${c}',event)"` : ''} style="${on?'cursor:pointer;':''}${dsfCssOnly(Object.assign({}, F.head, colAl))}${on && dsfSel['col:' + c] ? 'outline:' + ol + ';outline-offset:-2px;' : ''}">${label[c]}</th>`; }).join('')}</tr>
+    ${rows.map(d=>`<tr>${cols.map(c=>{ const hit = on && (dsfSel['col:' + c] || dsfSel['row:' + d.id]); return `<td class="${mono[c]?'mono':''}"${on ? ` data-dsf="row:${d.id}" onmousedown="dsfPick('row:${d.id}',event)"` : ''} style="${on?'cursor:pointer;':''}${dsfCssOnly(Object.assign({}, F.body, F.cols[c] || {}, F.rows[d.id] || {}))}${hit ? 'outline:' + ol + ';outline-offset:-2px;' : ''}">${val[c](d)}</td>`; }).join('')}</tr>`).join('')}
+  </table>`;
+}
+function dsSheetHTML(rows, title, infoText, cols, plain){
+  const F = dsfF(), on = dsfOn && !plain;
+  return `${dsBrandHTML(title, plain)}<p${on ? ` data-dsf="info" onmousedown="dsfPick('info',event)"` : ''} style="margin:8px 0;font-weight:700;${on?'cursor:pointer;':''}${dsfCssOnly(F.info)}${on && dsfSel.info ? 'outline:2px solid #2a6df4;' : ''}">${esc(infoText)}</p>${dsfTableHTML(rows, cols, plain)}`;
+}
+function dsPrintPublic(){ if(dsLast) printHTML('<div>' + dsSheetHTML(dsLast.rows, dsLast.title, dsLast.info, DSF_PUB, true) + '</div>', printRotate); }
+async function dsPdfNow(){
+  const was = dsfOn; if(was){ dsfOn = false; renderDateSheet(); }
+  await downloadElementAsPDF('dsPrintable', 'Date-Sheet', 'dsDownloadStatus', printRotate);
+  if(was){ dsfOn = true; renderDateSheet(); }
+}
 function renderDateSheet(){
   if(dsEdit){ renderDateSheetEdit(); return; }
   const sessions = ['All', ...Array.from(new Set(DB.datesheet.map(d=>d.session).filter(Boolean))).sort().reverse()];
@@ -1353,14 +1476,15 @@ function renderDateSheet(){
   const rows = sc.rows, wrap = document.getElementById('dsTableWrap'), title = 'Exam Date Sheet' + (dsTermFilter ? ' \u2014 ' + dsTermFilter : '');
   const flash = dsFlash ? `<div class="msg-ok" style="margin-bottom:10px;">${dsFlash}</div>` : ''; dsFlash = '';
   if(rows.length===0){ wrap.innerHTML = flash + schoolBrandHTML('Exam Date Sheet') + '<div class="empty">No date sheet entries yet.</div>'; return; }
-  wrap.innerHTML = `${flash}<div id="dsPrintable">${schoolBrandHTML(title)}<table>
-    <tr><th class="mono">Session</th><th>Class</th><th>Subject</th><th class="mono">Date</th><th class="mono">Reporting Time</th><th class="mono">Timings</th></tr>
-    ${rows.map(d=>`<tr><td class="mono">${esc(d.session||'-')}</td><td>${esc(d.className)}</td><td>${esc(d.subject)}</td><td class="mono">${fmtDate(d.date)}</td><td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td></tr>`).join('')}
-  </table></div>
+  const sess = Array.from(new Set(rows.map(r=>r.session).filter(Boolean))), info = 'Class: ' + dsClassFilter + '  |  Session: ' + (sess.length === 1 ? sess[0] : 'All sessions') + (dsTermFilter ? '  |  ' + dsTermFilter : '');
+  dsLast = { rows, title, info };
+  wrap.innerHTML = `${flash}${(isAdmin && dsfOn) ? dsfToolbarHTML(rows) : ''}<div id="dsPrintable">${dsSheetHTML(rows, title, info, DSF_PUB, false)}</div>
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px;">
     ${isAdmin ? '<button class="btn-gold" onclick="dsStartEdit()">&#9998; Edit this date sheet</button>' : ''}
-    <button class="tag-btn ghost" onclick="printHTML(document.getElementById('dsPrintable').outerHTML)">Print Date Sheet</button>
-    <button class="tag-btn ghost" onclick="downloadElementAsPDF('dsPrintable','Date-Sheet','dsDownloadStatus')">Download Date Sheet (PDF)</button>
+    ${isAdmin ? `<button class="tag-btn ${dsfOn?'':'ghost'}" onclick="dsfMode()">&#127912; ${dsfOn?'Close formatting':'Format date sheet (font, size, colour&hellip;)'}</button>` : ''}
+    ${rotateCheckHTML()}
+    <button class="tag-btn ghost" onclick="dsPrintPublic()">Print Date Sheet</button>
+    <button class="tag-btn ghost" onclick="dsPdfNow()">Download Date Sheet (PDF)</button>
   </div>
   <div id="dsDownloadStatus" style="margin-top:8px;"></div>`;
 }
@@ -1397,12 +1521,8 @@ async function dsRecApplyTermSession(){
   renderDateSheet(); dsRecRefresh();
 }
 function dsPrintPageHTML(rows, last){
-  const r0 = rows[0], title = 'Exam Date Sheet' + (r0.term ? ' \u2014 ' + r0.term : '');
-  const day = d=>{ try{ return new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday:'long' }); }catch(e){ return ''; } };
-  return `<div style="${last?'':'page-break-after:always;'}">${schoolBrandHTML(title)}
-    <p style="margin:8px 0;font-weight:700;">Class: ${esc(r0.className)} &nbsp;|&nbsp; Session: ${esc(r0.session||'-')}${r0.term ? ' &nbsp;|&nbsp; ' + esc(r0.term) : ''}</p>
-    <table><tr><th>Subject</th><th class="mono">Date</th><th>Day</th><th class="mono">Reporting Time</th><th class="mono">Timings</th></tr>
-    ${rows.map(d=>`<tr><td>${esc(d.subject)}</td><td class="mono">${fmtDate(d.date)}</td><td>${esc(day(d.date))}</td><td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td></tr>`).join('')}</table></div>`;
+  const r0 = rows[0], title = 'Exam Date Sheet' + (r0.term ? ' \u2014 ' + r0.term : ''), info = 'Class: ' + r0.className + '  |  Session: ' + (r0.session || '-') + (r0.term ? '  |  ' + r0.term : '');
+  return `<div style="${last?'':'page-break-after:always;'}">${dsSheetHTML(rows, title, info, DSF_PRINT, true)}</div>`;
 }
 function dsRecPrint(kind){
   let list = kind === 'class' ? dsRecFilter() : DB.datesheet.filter(d=>(dsRecSession==='All' || d.session===dsRecSession) && (dsRecTerm==='All' || (dsRecTerm==='(not set)' ? !d.term : d.term===dsRecTerm)));
@@ -1410,7 +1530,7 @@ function dsRecPrint(kind){
   const groups = {};
   list.forEach(d=>{ const k = d.className + '|' + (d.session || '') + '|' + (d.term || ''); (groups[k] = groups[k] || []).push(d); });
   const keys = Object.keys(groups).sort((a,b)=>{ const A = a.split('|'), B = b.split('|'); return CLASS_LIST.indexOf(A[0]) - CLASS_LIST.indexOf(B[0]) || B[1].localeCompare(A[1]) || A[2].localeCompare(B[2]); });
-  printHTML(keys.map((k,i)=>dsPrintPageHTML(groups[k].sort((a,b)=>new Date(a.date)-new Date(b.date)), i === keys.length - 1)).join(''));
+  printHTML(keys.map((k,i)=>dsPrintPageHTML(groups[k].sort((a,b)=>new Date(a.date)-new Date(b.date)), i === keys.length - 1)).join(''), printRotate);
 }
 function dsRecFilter(){ return DB.datesheet.filter(d=>d.className===dsRecClass && (dsRecSession==='All' || d.session===dsRecSession) && (dsRecTerm==='All' || (dsRecTerm==='(not set)' ? !d.term : d.term===dsRecTerm))); }
 async function dsRecApplyTimes(){
@@ -1458,6 +1578,7 @@ function dsRecordsHTML(){
       </div>
       <button type="button" class="tag-btn" onclick="dsRecApplyTermSession()">Set for all ${rows.length} papers shown</button></div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">
+      ${rotateCheckHTML()}
       <button type="button" class="btn-gold" onclick="dsRecPrint('class')">&#128424; Print Class ${esc(dsRecClass)} date sheet</button>
       <button type="button" class="tag-btn" onclick="dsRecPrint('all')">Print all classes (one page for each class)</button>
     </div>` : ''}
@@ -5306,6 +5427,7 @@ function pgSbHTML(){
       ${mainBtn}
       <button type="button" class="tag-btn" onclick="pgSbPrint('${T}')">Print ${PG_TERMS.find(x=>x[0]===T)[1]} syllabus (${filled} book${filled===1?'':'s'})</button>
       <button type="button" class="tag-btn" onclick="pgSbPrint('all')">Print all three terms</button>
+      ${rotateCheckHTML()}
       <span id="pgSbStat" style="font-size:12px;color:var(--muted);">${S.savedAt ? 'Saved \u2713 ' + esc(S.savedAt) : ''}</span>
     </div>`;
 }
@@ -5313,7 +5435,7 @@ function pgSbPageHTML(tk){
   const S = PG.syb, d = S.doc, sen = pgSenior(PG.cls), ur = sen && S.medium === 'ur', T = PG_TERMS.find(x=>x[0]===tk), F = S.fmt;
   const rows = d.books.map(b=>({ id:b.id, name:b.name, text:((d.terms[tk] || {})[b.id] || '').trim() })).filter(r=>r.text);
   if(!rows.length) return '';
-  const L = rows.reduce((a,r)=>a + r.text.length + r.name.length + 30, 0);
+  const L = rows.reduce((a,r)=>a + r.text.length + r.name.length + 30, 0) * (printRotate ? 1.5 : 1);   // a sideways page is shorter, so the text is made a little smaller
   const fs = L<900 ? 14 : L<1500 ? 12.5 : L<2200 ? 11.5 : L<3200 ? 10.5 : L<4500 ? 9.5 : 8.5;
   const lab = ur ? { sr:'\u0646\u0645\u0628\u0631', bk:'\u06a9\u062a\u0627\u0628', sy:'\u0646\u0635\u0627\u0628', title:'\u0646\u0635\u0627\u0628' } : { sr:'Sr.', bk:'Book', sy:'Syllabus', title:'SYLLABUS' };
   const cls = PG_CLASS_LABEL[PG.cls] || PG.cls, med = sen ? (ur ? '\u0627\u0631\u062f\u0648 \u0645\u06cc\u0688\u06cc\u0645' : 'English Medium') : '';
@@ -5339,7 +5461,7 @@ function pgSbPrint(which){
   const keys = which === 'all' ? PG_TERMS.map(x=>x[0]) : [which];
   const pages = keys.map(k=>pgSbPageHTML(k)).filter(Boolean);
   if(!pages.length){ alert('Write the syllabus of at least one book first.'); return; }
-  printHTML(pages.map((p,i)=>i<pages.length-1 ? p.replace('<div class="pg-stu-sheet" style="', '<div class="pg-stu-sheet" style="break-after:page;page-break-after:always;') : p).join(''));
+  printHTML(pages.map((p,i)=>i<pages.length-1 ? p.replace('<div class="pg-stu-sheet" style="', '<div class="pg-stu-sheet" style="break-after:page;page-break-after:always;') : p).join(''), printRotate);
 }
 function pgRenderBody(){
   const b = document.getElementById('pgBody');
