@@ -1498,11 +1498,13 @@ async function dsRecEditSave(id){
   const d = DB.datesheet.find(x=>x.id === id); if(!d){ dsRecEditCancel(); return; }
   const ns = g('dsRecSess') ? g('dsRecSess').value.trim() : (d.session || ''), nt = g('dsRecTermSel') ? g('dsRecTermSel').value : (d.term || '');
   if(!ns){ alert('Session / Year cannot be empty.'); return; }
+  const nsub = g('dsRecSubj') ? g('dsRecSubj').value.trim() : (d.subject || '');
+  if(!nsub){ alert('Subject name cannot be empty.'); return; }
   const changed = ns !== (d.session || '') || nt !== (d.term || ''), keep = g('dsRecKeep') && g('dsRecKeep').checked;
   if(changed && keep){
-    DB.datesheet.push(Object.assign({}, d, { id:uid(), date:v, session:ns, term:nt }));      // the old entry stays exactly as it was
+    DB.datesheet.push(Object.assign({}, d, { id:uid(), subject:nsub, date:v, session:ns, term:nt }));      // the old entry stays exactly as it was
     dsFlash = 'Saved as a new entry for ' + esc(ns) + (nt ? ', ' + esc(nt) : '') + '. The old entry is unchanged.';
-  } else { d.date = v; d.session = ns; d.term = nt; }
+  } else { d.subject = nsub; d.date = v; d.session = ns; d.term = nt; }
   await setData('datesheet', DB.datesheet);
   if(changed){ dsRecClass = d.className; if(dsRecSession !== 'All') dsRecSession = ns; if(dsRecTerm !== 'All') dsRecTerm = nt || '(not set)'; }
   dsRecEditId = ''; dsRecRefresh(); renderDateSheet();
@@ -1585,10 +1587,10 @@ function dsRecordsHTML(){
     ${rows.length ? `<table>
       <tr><th class="mono">Session</th><th>Term</th><th>Class</th><th>Subject</th><th class="mono">Date</th><th class="mono">Reporting</th><th class="mono">Timings</th><th></th></tr>
       ${rows.map(d=>{ const ed = d.id === dsRecEditId;
-        return `<tr${ed?' style="background:#f3f7ff;"':''}><td class="mono">${ed ? `<input id="dsRecSess" value="${esc(d.session||'')}" style="width:70px;padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;">` : esc(d.session||'-')}</td><td>${ed ? `<select id="dsRecTermSel" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;"><option value="" ${!d.term?'selected':''}>&mdash;</option>${DS_TERMS.map(t=>`<option ${d.term===t?'selected':''}>${t}</option>`).join('')}</select>` : esc(d.term||'-')}</td><td>${esc(d.className)}</td><td>${esc(d.subject)}</td>
+        return `<tr${ed?' style="background:#f3f7ff;"':''}><td class="mono">${ed ? `<input id="dsRecSess" value="${esc(d.session||'')}" style="width:70px;padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;">` : esc(d.session||'-')}</td><td>${ed ? `<select id="dsRecTermSel" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;"><option value="" ${!d.term?'selected':''}>&mdash;</option>${DS_TERMS.map(t=>`<option ${d.term===t?'selected':''}>${t}</option>`).join('')}</select>` : esc(d.term||'-')}</td><td>${esc(d.className)}</td><td>${ed ? `<input id="dsRecSubj" value="${esc(d.subject||'')}" style="width:150px;padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;" onkeydown="if(event.key==='Enter')dsRecEditSave('${esc(d.id)}')">` : esc(d.subject)}</td>
         <td class="mono">${ed ? `<input type="date" id="dsRecDate" value="${esc(d.date||'')}" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;" onkeydown="if(event.key==='Enter')dsRecEditSave('${esc(d.id)}')">` : fmtDate(d.date)}</td>
         <td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td>
-        <td style="white-space:nowrap;">${ed ? `<button class="btn-gold" style="padding:4px 12px;font-size:12px;" onclick="dsRecEditSave('${esc(d.id)}')">&#10003; Save</button> <label style="font-size:11px;font-weight:400;display:inline-flex;gap:3px;align-items:center;" title="Only matters if you change the Term or Session"><input type="checkbox" id="dsRecKeep" style="width:auto;" checked> keep old as it was</label> <button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditCancel()">Cancel</button> <a href="#" style="font-size:11px;" title="Change subject, time, term or session" onclick="dsRecEditCancel();editDatesheetEntry('${esc(d.id)}');return false;">more&hellip;</a>`
+        <td style="white-space:nowrap;">${ed ? `<button class="btn-gold" style="padding:4px 12px;font-size:12px;" onclick="dsRecEditSave('${esc(d.id)}')">&#10003; Save</button> <label style="font-size:11px;font-weight:400;display:inline-flex;gap:3px;align-items:center;" title="Only matters if you change the Term or Session"><input type="checkbox" id="dsRecKeep" style="width:auto;" checked> keep old as it was</label> <button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditCancel()">Cancel</button> <a href="#" style="font-size:11px;" title="Change time, add or remove papers" onclick="dsRecEditCancel();editDatesheetEntry('${esc(d.id)}');return false;">more&hellip;</a>`
           : `<button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditStart('${esc(d.id)}')">Edit</button> <button class="tag-btn danger" style="padding:4px 10px;font-size:12px;" onclick="deleteDatesheetEntry('${esc(d.id)}')">Remove</button>`}</td></tr>`; }).join('')}
     </table>` : '<div class="empty">No entries for this selection.</div>'}`;
 }
