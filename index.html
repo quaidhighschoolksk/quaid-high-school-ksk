@@ -1545,7 +1545,23 @@ function renderDateSheet(){
   <div id="dsDownloadStatus" style="margin-top:8px;"></div>`;
 }
 let dsRecClass = '', dsRecSession = 'All', dsRecTerm = 'All', dsRecEditId = '';
-function dsRecRefresh(){ const w = document.getElementById('dsRecWrap'); if(w) w.innerHTML = dsRecordsHTML(); }
+let dsRecShown = false;      // the records are only built when the button is pressed, so the admin page opens quickly
+function dsRecPlaceholderHTML(){
+  if(dsRecShown){
+    try{ return dsRecordsHTML(); }
+    catch(e){ console.error(e); return '<div class="msg-err">The records could not be shown: ' + esc(e.message || e) + '</div><button type="button" class="tag-btn ghost" onclick="dsRecShow(false)">Close</button>'; }
+  }
+  const n = (DB.datesheet || []).length;
+  return `<div class="note-inline" style="margin:0 0 8px;">${n} date sheet ${n===1?'entry is':'entries are'} saved. They are not loaded automatically (so this page opens faster) &mdash; press the button to see them.</div>
+    <button type="button" class="btn-gold" onclick="dsRecShow(true)">&#128203; Show Date Sheet Records (${n})</button>`;
+}
+function dsRecShow(on){
+  dsRecShown = !!on; dsRecEditId = '';
+  const w = document.getElementById('dsRecWrap'); if(!w) return;
+  if(on){ w.innerHTML = '<div class="note-inline">Loading the records&hellip;</div>'; setTimeout(()=>{ w.innerHTML = dsRecPlaceholderHTML(); }, 30); }
+  else w.innerHTML = dsRecPlaceholderHTML();
+}
+function dsRecRefresh(){ const w = document.getElementById('dsRecWrap'); if(w) w.innerHTML = dsRecPlaceholderHTML(); }
 function dsRecEditStart(id){ dsRecEditId = id; dsRecRefresh(); const i = document.getElementById('dsRecDate'); if(i) i.focus(); }      // only the date of this row becomes editable, right here
 function dsRecEditCancel(){ dsRecEditId = ''; dsRecRefresh(); }
 async function dsRecEditSave(id){
@@ -1598,7 +1614,7 @@ async function dsRecApplyTimes(){
   rows.forEach(d=>{ d.arrivalTime = arr; d.time = st; d.endTime = en; });
   await setData('datesheet', DB.datesheet);
   dsFlash = 'Timings updated for ' + rows.length + ' papers (' + esc(where) + ').';
-  renderDateSheet(); const w = document.getElementById('dsRecWrap'); if(w) w.innerHTML = dsRecordsHTML();
+  renderDateSheet(); dsRecRefresh();
 }
 function dsRecordsHTML(){
   const all = DB.datesheet;
@@ -1614,7 +1630,7 @@ function dsRecordsHTML(){
   const rows = inSess.filter(d=> dsRecTerm==='All' || (dsRecTerm==='(not set)' ? !d.term : d.term===dsRecTerm))
     .sort((a,b)=> (b.session||'').localeCompare(a.session||'') || (a.term||'').localeCompare(b.term||'') || new Date(a.date)-new Date(b.date));
   const chip = (kind, v, cur, label) => `<button type="button" class="chip ${v===cur?'active':''}" data-v="${esc(v)}" onclick="setDsRec('${kind}',this.dataset.v)">${esc(label)}</button>`;
-  return `<div style="margin-bottom:8px;"><b style="font-size:12px;">Class</b><div class="filter-chips" style="margin:4px 0 8px;">${classes.map(c=>chip('class', c, dsRecClass, c)).join('')}</div>
+  return `<div style="margin-bottom:8px;"><button type="button" class="tag-btn ghost" style="padding:3px 10px;font-size:12px;margin-bottom:8px;" onclick="dsRecShow(false)">Hide records</button><br><b style="font-size:12px;">Class</b><div class="filter-chips" style="margin:4px 0 8px;">${classes.map(c=>chip('class', c, dsRecClass, c)).join('')}</div>
       <b style="font-size:12px;">Session</b><div class="filter-chips" style="margin:4px 0 8px;">${sessions.map(x=>chip('session', x, dsRecSession, x==='All'?'All Sessions':x)).join('')}</div>
       ${terms.length > 1 ? `<b style="font-size:12px;">Term</b><div class="filter-chips" style="margin:4px 0 8px;">${terms.map(x=>chip('term', x, dsRecTerm, x==='All'?'All Terms':x)).join('')}</div>` : ''}
       <div class="note-inline" style="margin:4px 0 0;">Showing ${rows.length} of ${all.length} entries &mdash; Class ${esc(dsRecClass)}</div></div>
@@ -1660,7 +1676,7 @@ function setDsRec(kind, v){
   if(kind === 'class'){ dsRecClass = v; dsRecSession = 'All'; dsRecTerm = 'All'; }
   else if(kind === 'session'){ dsRecSession = v; dsRecTerm = 'All'; }
   else dsRecTerm = v;
-  const w = document.getElementById('dsRecWrap'); if(w) w.innerHTML = dsRecordsHTML();
+  dsRecRefresh();
 }
 function dsStartEdit(){
   if(!isAdmin) return;
@@ -2609,7 +2625,7 @@ function renderAdminPanel(){
     <div class="admin-block">
       <h3>Date Sheet Records (${DB.datesheet.length})</h3>
       <p class="note-inline" style="margin:-6px 0 14px;">Every exam date ever added stays here on record, even after the paper has been held &mdash; nothing is removed automatically. Remove any entry yourself whenever you no longer need it.</p>
-      <div id="dsRecWrap">${dsRecordsHTML()}</div>
+      <div id="dsRecWrap">${dsRecPlaceholderHTML()}</div>
     </div>
 
     <div class="admin-block">
