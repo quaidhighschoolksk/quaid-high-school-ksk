@@ -1480,21 +1480,22 @@ function dsRulesHTML(term, plain){
     <ol${ev('rules')} style="margin:0;padding-left:24px;font-size:12.5px;line-height:1.55;${cur}${dsfCssOnly(F.rules)}${ol('rules')}">${rules.map(r=>`<li dir="auto" style="margin-bottom:2px;">${esc(r)}</li>`).join('')}</ol></div>`;
 }
 let dsRul = null;
-function dsRulesOpen(){
+function dsRulesRefresh(){ renderDateSheet(); if(typeof dsRecRefresh === 'function') dsRecRefresh(); }
+function dsRulesOpen(t){
   if(!isAdmin) return;
-  const t = dsTermFilter || '';
-  dsRul = { term:t, text:dsRulesFor(t).join('\n'), drafts:{}, also:false }; renderDateSheet();
+  if(typeof t !== 'string') t = dsTermFilter || '';
+  dsRul = { term:t, text:dsRulesFor(t).join('\n'), drafts:{}, also:false }; dsRulesRefresh();
 }
-function dsRulesTerm(t){ const R = dsRul; R.drafts[R.term] = R.text; R.term = t; R.text = (R.drafts[t] !== undefined) ? R.drafts[t] : dsRulesFor(t).join('\n'); renderDateSheet(); }
-function dsRulesReset(){ dsRul.text = dsStdRules(dsRul.term).join('\n'); renderDateSheet(); }
-function dsRulesCancel(){ dsRul = null; renderDateSheet(); }
+function dsRulesTerm(t){ const R = dsRul; R.drafts[R.term] = R.text; R.term = t; R.text = (R.drafts[t] !== undefined) ? R.drafts[t] : dsRulesFor(t).join('\n'); dsRulesRefresh(); }
+function dsRulesReset(){ dsRul.text = dsStdRules(dsRul.term).join('\n'); dsRulesRefresh(); }
+function dsRulesCancel(){ dsRul = null; dsRulesRefresh(); }
 async function dsRulesSave(){
   const R = dsRul; if(!R) return;
   const lines = dsRulesLines(R.text); DB.dsRules = DB.dsRules || {};
   const keys = R.also ? ['_none'].concat(DS_TERMS).map(k=>k) : [R.term || '_none'];
   keys.forEach(k=>{ DB.dsRules[k] = lines.slice(); });
   await setData('dsrules', DB.dsRules);
-  dsFlash = 'Rules saved for ' + (R.also ? 'all terms' : esc(R.term || 'this date sheet')) + '.'; dsRul = null; renderDateSheet();
+  dsFlash = 'Rules saved for ' + (R.also ? 'all terms' : esc(R.term || 'this date sheet')) + '.'; dsRul = null; dsRulesRefresh();
 }
 function dsRulesPanelHTML(){
   const R = dsRul; if(!R) return '';
@@ -1645,7 +1646,14 @@ function dsRecordsHTML(){
         <td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td>
         <td style="white-space:nowrap;">${ed ? `<button class="btn-gold" style="padding:4px 12px;font-size:12px;" onclick="dsRecEditSave('${esc(d.id)}')">&#10003; Save</button> <label style="font-size:11px;font-weight:400;display:inline-flex;gap:3px;align-items:center;" title="Only matters if you change the Term or Session"><input type="checkbox" id="dsRecKeep" style="width:auto;" checked> keep old as it was</label> <button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditCancel()">Cancel</button> <a href="#" style="font-size:11px;" title="Change subject, time, term or session" onclick="dsRecEditCancel();editDatesheetEntry('${esc(d.id)}');return false;">more&hellip;</a>`
           : `<button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditStart('${esc(d.id)}')">Edit</button> <button class="tag-btn danger" style="padding:4px 10px;font-size:12px;" onclick="deleteDatesheetEntry('${esc(d.id)}')">Remove</button>`}</td></tr>`; }).join('')}
-    </table>` : '<div class="empty">No entries for this selection.</div>'}`;
+    </table>
+    ${dsRecRulesHTML(rows)}` : '<div class="empty">No entries for this selection.</div>'}`;
+}
+function dsRecRulesHTML(rows){
+  if(dsRul) return dsRulesPanelHTML();
+  return Array.from(new Set(rows.map(r=>r.term || ''))).map(t=>`<div style="margin-top:14px;border:1px dashed var(--line);border-radius:8px;padding:8px 12px;background:#fff;">
+    ${dsRulesHTML(t, true) || `<div class="note-inline">No rules are written for ${esc(t || 'this date sheet')}.</div>`}
+    <button type="button" class="tag-btn" style="margin-top:8px;padding:4px 12px;font-size:12px;" data-t="${esc(t)}" onclick="dsRulesOpen(this.dataset.t)">&#128203; Edit rules${t ? ' (' + esc(t) + ')' : ''}</button></div>`).join('');
 }
 function setDsRec(kind, v){
   dsRecEditId = '';
