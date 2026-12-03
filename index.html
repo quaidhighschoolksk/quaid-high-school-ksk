@@ -5893,6 +5893,7 @@ function pgRenderPaper(){
   if(!w) return;
   const p = PG.paper;
   if(!p){ w.innerHTML=''; return; }
+  pfEnsure();
   const inPaper = new Set(PG_TYPES.flatMap(t=>(p.sections[t]||[]).map(q=>q.id)));
   let n = 0, lastPart = '';
   const both = pgHasBoth(p);
@@ -5938,9 +5939,11 @@ function pgRenderPaper(){
       <button type="button" class="tag-btn" onclick="pgPrintKey('sub')">Subjective Answer Key</button>
       <button type="button" class="tag-btn ghost" onclick="pgPrint()">Print both together</button>` : `<button type="button" class="btn-gold" onclick="pgPrint()">Print / Save as PDF</button>
       <button type="button" class="tag-btn" onclick="pgPrintKey()">Print Answer Key</button>`}
+      <button type="button" class="tag-btn" onclick="pfToggle()">&#127912; Format paper (font, size, bubble circles&hellip;)</button>
       <button type="button" class="tag-btn" onclick="pgSavePaper()">Save Paper</button>
       <button type="button" class="tag-btn ghost" onclick="PG.paper=null;renderPaperGenerator()">Close Paper</button>
     </div>
+    <div id="pgPfWrap">${PG.pf.on ? pfPanelHTML() : ''}</div>
     ${pgStuPanelHTML(p)}`;
 }
 function pgReplace(type, idx){
@@ -5975,13 +5978,13 @@ function pgPaperHTML(p, bare){
     const sum = qs.reduce((a,q)=>a+(+q.marks||0),0);
     const big = t==='MCQ' && p.mcqBig;
     return `<div style="margin-top:${cp?9:(big?10:16)}px;${big?(cp?'font-size:14.5px;line-height:1.3;':'font-size:17px;line-height:1.5;'):''}">
-      <div style="font-weight:700;border-bottom:1px solid #000;padding-bottom:2px;margin-bottom:${cp?3:6}px;break-after:avoid;page-break-after:avoid;display:flex;justify-content:space-between;gap:10px;"><span>${ur?'سوال':'Q.'} ${++qn} &mdash; ${esc(ur?PG_LABEL_UR[t]:PG_TYPE_LABEL[t])}</span>${both?`<span dir="rtl" style="${F}">${esc(PG_LABEL_UR[t])}</span>`:''}<span>${W.mk}: ${sum}</span></div>
-      <div style="font-style:italic;font-size:${cp?11.5:12.5}px;margin-bottom:${cp?3:6}px;break-after:avoid;page-break-after:avoid;display:flex;justify-content:space-between;gap:10px;"><span>${esc(ur?PG_INSTR_UR[t]:(PG_TYPE_INSTR[t]||''))}</span>${both?`<span dir="rtl" style="${F}">${esc(PG_INSTR_UR[t]||'')}</span>`:''}</div>
-      ${qs.map((q,i)=>`<div style="margin-bottom:${cp?5:(big?11:9)}px;${t==='Match'?'':'page-break-inside:avoid;'}">${pgQBody(q,m,pgRoman(i)+')')}</div>`).join('')}
+      <div${pfH('secHead')} style="font-weight:700;border-bottom:1px solid #000;padding-bottom:2px;margin-bottom:${cp?3:6}px;break-after:avoid;page-break-after:avoid;display:flex;justify-content:space-between;gap:10px;${pfC('secHead')}"><span>${ur?'سوال':'Q.'} ${++qn} &mdash; ${esc(ur?PG_LABEL_UR[t]:PG_TYPE_LABEL[t])}</span>${both?`<span dir="rtl" style="${F}">${esc(PG_LABEL_UR[t])}</span>`:''}<span>${W.mk}: ${sum}</span></div>
+      <div${pfH('secInstr')} style="font-style:italic;font-size:${cp?11.5:12.5}px;margin-bottom:${cp?3:6}px;break-after:avoid;page-break-after:avoid;display:flex;justify-content:space-between;gap:10px;${pfC('secInstr')}"><span>${esc(ur?PG_INSTR_UR[t]:(PG_TYPE_INSTR[t]||''))}</span>${both?`<span dir="rtl" style="${F}">${esc(PG_INSTR_UR[t]||'')}</span>`:''}</div>
+      ${qs.map((q,i)=>`<div${pfH('sec:'+t)} style="margin-bottom:${cp?5:(big?11:9)}px;${t==='Match'?'':'page-break-inside:avoid;'}${pfC('sec:'+t)}">${pgQBody(q,m,pgRoman(i)+')')}</div>`).join('')}
     </div>`;
   }).join('');
   PG_INLINE_MCQ = false;
-  return `<div ${ur?'dir="rtl"':''} style="font-family:${ur?PG_UR_FONT+',':''}'Times New Roman',serif;color:#000;font-size:${cp?12.5:14}px;line-height:${ur?(cp?1.9:2.1):(cp?1.3:1.5)};">
+  return `<div ${ur?'dir="rtl"':''} style="font-family:${ur?PG_UR_FONT+',':''}'Times New Roman',serif;color:#000;font-size:${cp?12.5:14}px;line-height:${ur?(cp?1.9:2.1):(cp?1.3:1.5)};${pfC('body')}"${pfH('body')}>
     ${bare ? '' : `<div dir="ltr" style="display:flex;align-items:center;gap:14px;">
       <img src="${SCHOOL_LOGO}" alt="" style="width:66px;height:auto;flex:none;">
       <div style="flex:1;text-align:center;"><div style="font-family:'Playfair Display',serif;font-weight:800;font-size:27px;letter-spacing:.02em;text-transform:uppercase;line-height:1.15;">${esc(PG_SCHOOL.name)}</div>
@@ -6038,37 +6041,122 @@ function pgCoverHTML(p, st, en){
     <div style="background:${nav};color:#fff;border-radius:10px;text-align:center;font-style:italic;font-weight:700;font-size:14px;padding:3px;margin-top:8px;">Best of Luck!</div>
   </div>`;
 }
+/* ---------------- PAPER FORMAT: cover (above the MCQs) and paper body, editable like the syllabus ---------------- */
+const PF_GROUPS = [
+  ['Cover (above the questions)', [['cvBand','School name band (name, address, test no.)'],['cvInfo','Student info (name, class, roll no., subject, date)'],['cvMarks','Total / Obtained marks box'],['cvSign','Signatures row'],['cvBubbleTitle','"MCQs Answer Sheet" bar'],['cvBubble','Bubble sheet table (Q, A B C D)']]],
+  ['Paper (below the cover)', [['body','Whole paper (base style)'],['secHead','Section heading (Q.1 \u2014 ...)'],['secInstr','Instruction line'],['sec:MCQ','MCQs'],['mcqOpt','MCQ options (a) (b) (c) (d)'],['sec:Short','Short questions'],['sec:Long','Long questions'],['sec:Fill','Fill in the blanks'],['sec:TF','True / False'],['sec:Match','Match the columns']]]
+];
+PG.pf = { fmt:{}, bubble:14, on:false, sel:{}, T:'cvInfo', add:false, key:'', timer:null };
+let PF_HOOKS = false;
+function pfSelKeys(){ const ks = Object.keys(PG.pf.sel || {}); return ks.length ? ks : [PG.pf.T]; }
+function pfC(t){ return dsfCssOnly(PG.pf.fmt[t]) + ((PF_HOOKS && pfSelKeys().indexOf(t) >= 0) ? 'outline:2px solid #2a6df4;outline-offset:1px;' : ''); }
+function pfH(t){ return PF_HOOKS ? ` data-pf="${t}" onmousedown="pfPick('${t}',event)"` : ''; }
+function pfSaveSoon(){ clearTimeout(PG.pf.timer); PG.pf.timer = setTimeout(async ()=>{ if(!pgOK() || !PG.pf.key) return; try{ await fsDb.collection(PG_COLLECTION).doc(PG.pf.key).set({ fmt:PG.pf.fmt, bubble:PG.pf.bubble, cls:PG.cls }); }catch(e){ console.error(e); } }, 600); }
+async function pfEnsure(){
+  if(!PG.cls || !pgOK()) return;
+  const key = 'paperfmt__' + PG.cls; if(PG.pf.key === key) return;
+  PG.pf.key = key; PG.pf.fmt = {}; PG.pf.bubble = 14; PG.pf.sel = {};
+  try{ const d = await fsDb.collection(PG_COLLECTION).doc(key).get(); if(d.exists && PG.pf.key === key){ const x = d.data(); PG.pf.fmt = x.fmt || {}; PG.pf.bubble = x.bubble || 14; } }catch(e){ console.error(e); }
+  pfRender();
+}
+function pfToggle(){ PG.pf.on = !PG.pf.on; PG.pf.sel = {}; pfRender(); }
+function pfRender(){
+  const w = document.getElementById('pgPfWrap'); if(!w) return;
+  const old = document.getElementById('pgPfScroll'), top = old ? old.scrollTop : 0;
+  w.innerHTML = PG.pf.on ? pfPanelHTML() : '';
+  const nw = document.getElementById('pgPfScroll'); if(nw) nw.scrollTop = top;
+}
+function pfPick(t, ev){
+  if(ev && ev.stopPropagation) ev.stopPropagation();
+  const P = PG.pf, multi = (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) || P.add;
+  if(multi){ const cur = Object.keys(P.sel).length ? Object.assign({}, P.sel) : (function(){ const o = {}; o[P.T] = true; return o; })(); if(cur[t]) delete cur[t]; else cur[t] = true; P.sel = cur; }
+  else if(!(P.sel[t] && Object.keys(P.sel).length > 1)){ P.sel = {}; P.sel[t] = true; }
+  const ks = Object.keys(P.sel); P.T = ks.length ? ks[ks.length - 1] : 'cvInfo'; pfRender();
+}
+function pfFmt(k, v){ pfSelKeys().forEach(t=>{ const c = (PG.pf.fmt[t] = PG.pf.fmt[t] || {}); if(v === '' || v === null) delete c[k]; else c[k] = v; }); pfSaveSoon(); pfRender(); }
+function pfDefBold(t){ return t === 'secHead' || t === 'cvBubbleTitle' || t === 'cvBand' || t === 'cvInfo' || t === 'cvMarks' || t === 'cvSign'; }
+function pfToggleStyle(k){ const t0 = pfSelKeys()[0], c0 = PG.pf.fmt[t0] || {}, cur = c0[k] === undefined ? (k === 'bold' ? pfDefBold(t0) : false) : !!c0[k]; pfFmt(k, !cur); }
+function pfReset(){ pfSelKeys().forEach(t=>{ delete PG.pf.fmt[t]; }); pfSaveSoon(); pfRender(); }
+function pfBubble(v){ PG.pf.bubble = parseInt(v, 10) || 14; pfSaveSoon(); pfRender(); }
+function pfGroup(i){ PG.pf.sel = {}; PF_GROUPS[i][1].forEach(x=>{ PG.pf.sel[x[0]] = true; }); const ks = Object.keys(PG.pf.sel); PG.pf.T = ks[ks.length - 1]; pfRender(); }
+function pfClear(){ PG.pf.sel = {}; PG.pf.T = 'cvInfo'; pfRender(); }
+function pfAddMode(){ PG.pf.add = !PG.pf.add; pfRender(); }
+function pfToolbarHTML(){
+  const P = PG.pf, keys = pfSelKeys(), T = keys[0], c = P.fmt[T] || {}, many = keys.length > 1;
+  const B = c.bold === undefined ? pfDefBold(T) : !!c.bold, I = !!c.italic, U = !!c.underline, al = c.align || '', cv = c.color || '#000000', bv = c.bg || '#ffffff';
+  const sel = 'padding:5px;border:1px solid var(--line);border-radius:6px;', tg = (on, label, fn, title) => `<button type="button" title="${title}" class="tag-btn ${on?'':'ghost'}" style="min-width:34px;padding:4px 8px;" onclick="${fn}">${label}</button>`;
+  const sizes = ['7','8','9','10','11','12','13','14','16','18','20','22','24','28','32'];
+  return `<div style="border:1px solid var(--line);border-radius:8px;background:#f7f9fc;padding:8px 10px;margin:0 0 10px;">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+      <b style="font-size:13px;">Format:</b>
+      <select style="${sel}max-width:260px;" onchange="PG.pf.sel={};PG.pf.T=this.value;pfRender()">${many ? `<option value="" selected>${keys.length} parts selected</option>` : ''}${PF_GROUPS.map(g=>`<optgroup label="${esc(g[0])}">${g[1].map(x=>`<option value="${esc(x[0])}" ${!many && T===x[0] ? 'selected' : ''}>${esc(x[1])}</option>`).join('')}</optgroup>`).join('')}</select>
+      <select title="Font" style="${sel}" onchange="pfFmt('family',this.value)">${PG_SB_FONTS.map(x=>`<option value="${x[0]}" ${(c.family||'')===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select>
+      <select title="Size" style="${sel}" onchange="pfFmt('size',this.value)"><option value="" ${!c.size?'selected':''}>Default size</option>${sizes.map(z=>`<option value="${z}" ${c.size===z?'selected':''}>${z} pt</option>`).join('')}</select>
+      <label title="Font colour" style="display:inline-flex;align-items:center;gap:3px;font-weight:700;"><span style="border-bottom:3px solid ${cv};line-height:1;">A</span><input type="color" value="${cv}" style="width:30px;height:26px;padding:0;border:1px solid var(--line);" onchange="pfFmt('color',this.value)"></label>
+      <label title="Fill / highlight colour" style="display:inline-flex;align-items:center;gap:3px;font-weight:700;"><span style="background:${bv};border:1px solid var(--line);padding:0 4px;">&#9679;</span><input type="color" value="${bv}" style="width:30px;height:26px;padding:0;border:1px solid var(--line);" onchange="pfFmt('bg',this.value)"></label>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;">
+      ${tg(B,'<b>B</b>',"pfToggleStyle('bold')",'Bold')}${tg(I,'<i>I</i>',"pfToggleStyle('italic')",'Italic')}${tg(U,'<u>U</u>',"pfToggleStyle('underline')",'Underline')}
+      <span style="width:6px;"></span>
+      ${tg(al==='left','&#8676;',"pfFmt('align','left')",'Align left')}${tg(al==='center','&#8801;',"pfFmt('align','center')",'Centre')}${tg(al==='right','&#8677;',"pfFmt('align','right')",'Align right')}${tg(al==='justify','&#9776;',"pfFmt('align','justify')",'Justify')}
+      <span style="width:6px;"></span>
+      <button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="pfGroup(0)">All cover parts</button><button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="pfGroup(1)">All paper parts</button>
+      ${tg(P.add,'&#65291; Multi-select',"pfAddMode()",'Turn on to add more parts with every click (for phones). On a computer hold Ctrl or Shift and click.')}
+      ${many ? `<button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="pfClear()">Clear selection</button>` : ''}
+      <button type="button" class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="pfReset()">Reset this</button>
+      <span style="margin-left:8px;display:inline-flex;gap:6px;align-items:center;font-weight:700;">&#9711; Bubble circles:<select style="${sel}" onchange="pfBubble(this.value)">${[10,12,14,16,18,20,22,24,28].map(z=>`<option value="${z}" ${P.bubble===z?'selected':''}>${z}px</option>`).join('')}</select></span>
+    </div>
+    <small style="color:var(--muted);display:block;margin-top:6px;"><b>Click any part in the sample below</b> (the school band, student info, signatures, bubble sheet, a section heading, the questions or the MCQ options) to choose it, or pick it from the list. Hold <b>Ctrl / Shift</b> (or switch on <b>Multi-select</b>) to choose several. Then set font, size, colour, bold / italic / underline and alignment. It applies to every printed paper of this class, including the student-wise papers. <b>Bubble circles</b> sets how big the A B C D circles are.</small></div>`;
+}
+function pfPreviewHTML(){
+  const p0 = PG.paper; if(!p0) return '';
+  let h = '';
+  PF_HOOKS = true;
+  try{
+    const pv = pgVersioned(p0, 1);
+    h = pgCoverCompactHTML(pv, { name:'Student Name' }, { rollNo:'QHS-01' }) + '<div style="margin-top:4px;">' + pgPaperHTML(pv, true) + '</div>';
+  }catch(e){ console.error(e); h = '<div class="msg-err">The sample could not be shown: ' + esc(e.message || e) + '</div>'; }
+  PF_HOOKS = false;
+  return h;
+}
+function pfPanelHTML(){
+  return `<div style="border:2px solid #2a6df4;border-radius:10px;background:#f3f7ff;padding:12px 14px;margin-top:14px;">
+    <h3 style="margin:0 0 4px;">Format the printed paper</h3>
+    ${pfToolbarHTML()}
+    <div id="pgPfScroll" style="max-height:70vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;"><div style="max-width:760px;margin:0 auto;">${pfPreviewHTML()}</div></div>
+    <p class="note-inline" style="margin:8px 0 0;">This is a sample of the first page of a student paper. Print the papers as usual &mdash; they look like this.</p></div>`;
+}
 function pgCoverCompactHTML(p, st, en){
   const nav = '#12307b', gold = '#e8a900', lb = '#cfe3f7', mcq = (p.sections.MCQ || []).length;
-  const bx = `border:1.2px solid ${nav};border-radius:6px;`, cls = PG_CLASS_LABEL[p.cls] || p.cls;
-  const line = (label, val) => `<div style="display:flex;align-items:baseline;gap:5px;margin:2px 0;font-weight:700;font-size:11.5px;"><span>${label}</span><span style="flex:1;border-bottom:1px solid #000;min-height:13px;font-weight:600;padding:0 3px;">${esc(val||'')}</span></div>`;
-  const dot = `<span style="display:inline-block;width:9px;height:9px;border:1px solid ${nav};border-radius:50%;vertical-align:middle;"></span>`;
+  const bx = `border:1.2px solid ${nav};border-radius:6px;`, cls = PG_CLASS_LABEL[p.cls] || p.cls, bs = Math.max(8, parseInt(PG.pf.bubble, 10) || 14);
+  const line = (label, val) => `<div style="display:flex;align-items:baseline;gap:5px;margin:2px 0;font-weight:700;"><span>${label}</span><span style="flex:1;border-bottom:1px solid #000;min-height:1.1em;font-weight:600;padding:0 3px;">${esc(val||'')}</span></div>`;
+  const dot = `<span style="display:inline-block;width:${bs}px;height:${bs}px;border:1.2px solid ${nav};border-radius:50%;vertical-align:middle;"></span>`;
   const cols = mcq <= 5 ? 1 : (mcq <= 24 ? 2 : 3), per = Math.ceil(mcq/cols);
-  const table = (from, to) => `<table style="border-collapse:collapse;width:100%;font-size:10px;text-align:center;border:1px solid ${nav};"><tr style="background:${lb};font-weight:700;">${['Q','A','B','C','D'].map(h=>`<th style="border:1px solid ${nav};padding:0;line-height:1.15;">${h}</th>`).join('')}</tr>${Array.from({length:to-from+1},(_,i)=>`<tr><td style="border:1px solid ${nav};font-weight:700;height:12.5px;line-height:1;">${from+i}</td>${[1,2,3,4].map(()=>`<td style="border:1px solid ${nav};line-height:1;">${dot}</td>`).join('')}</tr>`).join('')}</table>`;
-  const bubbles = mcq ? `<div style="background:${nav};color:#fff;border-radius:6px;text-align:center;font-weight:700;font-size:11px;padding:1px;margin:5px 0 3px;">MCQs Answer Sheet</div>
+  const table = (from, to) => `<table${pfH('cvBubble')} style="border-collapse:collapse;width:100%;font-size:10px;text-align:center;border:1px solid ${nav};${pfC('cvBubble')}"><tr style="background:${lb};font-weight:700;">${['Q','A','B','C','D'].map(h=>`<th style="border:1px solid ${nav};padding:0;line-height:1.15;">${h}</th>`).join('')}</tr>${Array.from({length:to-from+1},(_,i)=>`<tr><td style="border:1px solid ${nav};font-weight:700;height:${bs+5}px;line-height:1;">${from+i}</td>${[1,2,3,4].map(()=>`<td style="border:1px solid ${nav};line-height:1;">${dot}</td>`).join('')}</tr>`).join('')}</table>`;
+  const bubbles = mcq ? `<div${pfH('cvBubbleTitle')} style="background:${nav};color:#fff;border-radius:6px;text-align:center;font-weight:700;font-size:11px;padding:1px;margin:5px 0 3px;${pfC('cvBubbleTitle')}">MCQs Answer Sheet</div>
     <div style="display:flex;gap:8px;align-items:flex-start;">${Array.from({length:cols},(_,c)=>{ const a=c*per+1, b=Math.min(mcq,(c+1)*per); return a<=b ? `<div style="flex:1;">${table(a,b)}</div>` : ''; }).join('')}</div>` : '';
   return `<div style="font-family:'Times New Roman',serif;color:#000;">
-    <div style="background:${nav};color:#fff;border-radius:8px;padding:5px 10px;display:flex;align-items:center;gap:10px;">
+    <div${pfH('cvBand')} style="background:${nav};color:#fff;border-radius:8px;padding:5px 10px;display:flex;align-items:center;gap:10px;font-size:11px;${pfC('cvBand')}">
       <img src="${SCHOOL_LOGO}" alt="" style="width:44px;height:auto;background:#fff;border-radius:6px;padding:2px;flex:none;">
       <div style="flex:1;text-align:center;">
-        <div style="font-family:'Playfair Display',serif;font-weight:800;font-size:20px;line-height:1.1;text-transform:uppercase;">${esc(PG_SCHOOL.name)}</div>
-        <div style="font-size:11px;font-weight:700;margin-top:1px;">${esc(PG_SCHOOL.place)}, ${PG_SCHOOL.phones.map(esc).join(' ')}</div>
-        <div style="font-size:12px;font-weight:700;margin-top:2px;">Examination Paper &bull; <span style="background:#fff;color:${nav};border-radius:10px;padding:0 10px;">${esc(cls)}</span>${p.exam ? ` &bull; <span style="color:${gold};">${esc(p.exam)}</span>` : ''}${p.testNo ? ` &bull; Test # ${esc(p.testNo)}` : ''}</div>
+        <div style="font-family:'Playfair Display',serif;font-weight:800;font-size:1.8em;line-height:1.1;text-transform:uppercase;">${esc(PG_SCHOOL.name)}</div>
+        <div style="font-weight:700;margin-top:1px;">${esc(PG_SCHOOL.place)}, ${PG_SCHOOL.phones.map(esc).join(' ')}</div>
+        <div style="font-size:1.1em;font-weight:700;margin-top:2px;">Examination Paper &bull; <span style="background:#fff;color:${nav};border-radius:10px;padding:0 10px;">${esc(cls)}</span>${p.exam ? ` &bull; <span style="color:${gold};">${esc(p.exam)}</span>` : ''}${p.testNo ? ` &bull; Test # ${esc(p.testNo)}` : ''}</div>
       </div>
-      ${p.code ? `<div style="flex:none;text-align:center;line-height:1.1;font-size:10px;font-weight:700;">Paper Code<div style="background:#fff;color:${nav};border-radius:6px;font-size:20px;padding:0 12px;margin-top:1px;">${p.code}</div></div>` : ''}
+      ${p.code ? `<div style="flex:none;text-align:center;line-height:1.1;font-size:.9em;font-weight:700;">Paper Code<div style="background:#fff;color:${nav};border-radius:6px;font-size:2em;padding:0 12px;margin-top:1px;">${p.code}</div></div>` : ''}
     </div>
     <div style="${bx}margin-top:5px;display:flex;">
-      <div style="flex:1;padding:3px 9px;border-right:1.2px solid ${nav};">
+      <div${pfH('cvInfo')} style="flex:1;padding:3px 9px;border-right:1.2px solid ${nav};font-size:11.5px;${pfC('cvInfo')}">
         ${line('Student Name:', st.name)}
         <div style="display:flex;gap:10px;"><div style="flex:1;">${line('Class:', cls)}</div><div style="flex:1;">${line('Roll No:', en.rollNo)}</div></div>
         <div style="display:flex;gap:10px;"><div style="flex:1;">${line('Subject:', p.subject)}</div><div style="flex:1;">${line('Date:', p.date ? fmtDate(p.date) : '')}</div></div>
       </div>
-      <div style="width:30%;padding:3px 9px;font-weight:700;font-size:11.5px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin:2px 0;"><span>Total Marks:</span><span style="${bx}min-width:46px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;">${pgPaperTotal(p)}</span></div>
+      <div${pfH('cvMarks')} style="width:30%;padding:3px 9px;font-weight:700;font-size:11.5px;${pfC('cvMarks')}">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin:2px 0;"><span>Total Marks:</span><span style="${bx}min-width:46px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-size:1.2em;">${pgPaperTotal(p)}</span></div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin:5px 0 2px;"><span>Obtained:</span><span style="${bx}min-width:46px;height:22px;display:inline-block;"></span></div>
       </div>
     </div>
-    <div style="${bx}margin-top:5px;display:flex;font-weight:700;font-size:11px;">
+    <div${pfH('cvSign')} style="${bx}margin-top:5px;display:flex;font-weight:700;font-size:11px;${pfC('cvSign')}">
       <div style="flex:1;padding:3px 8px;border-right:1.2px solid ${nav};height:32px;">Teacher&rsquo;s Signature:</div>
       <div style="flex:1;padding:3px 8px;border-right:1.2px solid ${nav};">Principal&rsquo;s Signature:</div>
       <div style="width:20%;padding:3px 8px;text-align:center;">Stamp</div>
@@ -6918,7 +7006,7 @@ function pgQOne(q, text){
     const opts = lines.slice(k);
     if(opts.length>=2 && opts.length<=5 && k>=1){
       const mx = Math.max(...opts.map(o=>o.length)), cols = mx<=16 ? Math.min(opts.length,4) : (mx<=38 ? 2 : 1);
-      return `<div dir="auto" style="white-space:pre-line;">${esc(lines.slice(0,k).join('\n'))}</div><div style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:1px 14px;margin-top:1px;">${opts.map(o=>`<span dir="auto">${esc(o)}</span>`).join('')}</div>`;
+      return `<div dir="auto" style="white-space:pre-line;">${esc(lines.slice(0,k).join('\n'))}</div><div${pfH('mcqOpt')} style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:1px 14px;margin-top:1px;${pfC('mcqOpt')}">${opts.map(o=>`<span dir="auto">${esc(o)}</span>`).join('')}</div>`;
     }
   }
   if(q.type==='Match'){
