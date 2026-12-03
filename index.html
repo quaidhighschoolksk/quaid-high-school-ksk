@@ -933,6 +933,7 @@ async function loadAll(){
   DB.admissions    = await getData('admissions', []);
   DB.datesheet     = await getData('datesheet', []);
   DB.dsFormat      = await getData('dsformat', {});
+  DB.dsRules       = await getData('dsrules', {});
   DB.results       = await getData('results', []);
   DB.enrollments   = await getData('enrollments', []);
   DB.classSubjects = await getData('classSubjects', DEFAULT_CLASS_SUBJECTS);
@@ -1360,7 +1361,7 @@ function dsScope(){
 const DSF_COLS = [['session','Session'],['class','Class'],['subject','Subject'],['date','Date'],['day','Day (printed sheets)'],['reporting','Reporting Time'],['timing','Timings']];
 const DSF_PUB = ['session','class','subject','date','reporting','timing'], DSF_PRINT = ['subject','date','day','reporting','timing'];
 let dsfOn = false, dsfSel = {}, dsfT = 'body', dsfAdd = false, dsfTimer = null, dsLast = null;
-function dsfNew(){ return { school:{}, title:{}, info:{}, head:{}, body:{}, cols:{}, rows:{} }; }
+function dsfNew(){ return { school:{}, title:{}, info:{}, head:{}, body:{}, rules:{}, rulesHead:{}, cols:{}, rows:{} }; }
 function dsfNorm(x){ const n = dsfNew(); if(x) Object.keys(n).forEach(k=>{ n[k] = Object.assign({}, x[k] || {}); }); return n; }
 function dsfF(){ if(!DB.dsFormat || !DB.dsFormat.cols) DB.dsFormat = dsfNorm(DB.dsFormat); return DB.dsFormat; }
 function dsfSave(){ clearTimeout(dsfTimer); dsfTimer = setTimeout(()=>{ setData('dsformat', dsfF()); }, 600); }
@@ -1370,7 +1371,7 @@ function dsfGet(t, w){
   if(p[0]) return w ? (F[p[0]][p[1]] = F[p[0]][p[1]] || {}) : (F[p[0]][p[1]] || {});
   return w ? (F[t] = F[t] || {}) : (F[t] || {});
 }
-function dsfDefBold(t){ return t === 'school' || t === 'title' || t === 'head' || t === 'info'; }
+function dsfDefBold(t){ return t === 'school' || t === 'title' || t === 'head' || t === 'info' || t === 'rulesHead'; }
 function dsfCssOnly(f){      // only what was changed, so the normal look stays when nothing is set
   f = f || {}; let c = '';
   if(f.family && PG_SB_FONT_CSS[f.family]) c += 'font-family:' + PG_SB_FONT_CSS[f.family] + ';';
@@ -1406,7 +1407,7 @@ function dsfToolbarHTML(rows){
   const keys = dsfKeys(), T = keys[0], c = dsfGet(T, false), many = keys.length > 1;
   const B = c.bold === undefined ? dsfDefBold(T) : !!c.bold, I = !!c.italic, U = !!c.underline, al = c.align || '', cv = c.color || '#000000', bv = c.bg || '#ffffff';
   const sel = 'padding:5px;border:1px solid var(--line);border-radius:6px;', tg = (on, label, fn, title) => `<button type="button" title="${title}" class="tag-btn ${on?'':'ghost'}" style="min-width:34px;padding:4px 8px;" onclick="${fn}">${label}</button>`;
-  const whole = [['school','School name'],['title','Heading line'],['info','Class / Session line'],['head','Table header row'],['body','All rows (body)']];
+  const whole = [['school','School name'],['title','Heading line'],['info','Class / Session line'],['head','Table header row'],['body','All rows (body)'],['rulesHead','Rules heading'],['rules','Rules text']];
   const sizes = ['8','9','10','11','12','13','14','16','18','20','22','24','26','28','32'];
   const opt = (v, label) => `<option value="${esc(v)}" ${!many && T === v ? 'selected' : ''}>${esc(label)}</option>`;
   return `<div style="border:1px solid var(--line);border-radius:8px;background:#f7f9fc;padding:8px 10px;margin:0 0 12px;">
@@ -1453,9 +1454,62 @@ function dsfTableHTML(rows, cols, plain){
     ${rows.map(d=>`<tr>${cols.map(c=>{ const hit = on && (dsfSel['col:' + c] || dsfSel['row:' + d.id]); return `<td class="${mono[c]?'mono':''}"${on ? ` data-dsf="row:${d.id}" onmousedown="dsfPick('row:${d.id}',event)"` : ''} style="${on?'cursor:pointer;':''}${dsfCssOnly(Object.assign({}, F.body, F.cols[c] || {}, F.rows[d.id] || {}))}${hit ? 'outline:' + ol + ';outline-offset:-2px;' : ''}">${val[c](d)}</td>`; }).join('')}</tr>`).join('')}
   </table>`;
 }
+/* ---------------- EXAM RULES under the date sheet (term-wise, editable) ---------------- */
+function dsStdRules(term){
+  const dues = term === '1st Term' ? 'Pending dues (fees) must be cleared before the 1st Term exams.'
+    : term === '2nd Term' ? 'Pending dues (fees) must be cleared before the 2nd Term exams.'
+    : term === 'Annual' ? 'All pending dues (fees) of the session must be cleared before the Annual exams.'
+    : 'Pending dues (fees) must be cleared before the exams.';
+  return [
+    'Students must reach school at the reporting time given in this date sheet.',
+    'Bring your own pen, pencil, eraser, sharpener, ruler and other stationery. Borrowing or exchanging things during the paper is not allowed.',
+    'Calculators are not allowed.',
+    'Mobile phones and smart watches are not allowed in the school during the exams.',
+    'Come in complete school uniform and bring your roll number slip.',
+    dues,
+    'Keep complete silence in the exam hall. Using unfair means (cheating) will be dealt with strictly.'
+  ];
+}
+function dsRulesFor(term){ const v = (DB.dsRules || {})[term || '_none']; return Array.isArray(v) ? v : dsStdRules(term || ''); }
+function dsRulesLines(text){ return String(text || '').split('\n').map(x=>x.replace(/^\s*(\d+[\.\)]|[-\u2022*])\s*/, '').trim()).filter(Boolean); }
+function dsRulesHTML(term, plain){
+  const rules = dsRulesFor(term); if(!rules.length) return '';
+  const F = dsfF(), on = dsfOn && !plain, ev = t => on ? ` data-dsf="${t}" onmousedown="dsfPick('${t}',event)"` : '', ol = t => (on && dsfSel[t]) ? 'outline:2px solid #2a6df4;' : '', cur = on ? 'cursor:pointer;' : '';
+  return `<div style="margin-top:16px;page-break-inside:avoid;">
+    <div${ev('rulesHead')} style="font-weight:700;font-size:14px;border-bottom:1px solid var(--navy-900);padding-bottom:3px;margin-bottom:6px;${cur}${dsfCssOnly(F.rulesHead)}${ol('rulesHead')}">Rules / Instructions${term ? ' &mdash; ' + esc(term) : ''}</div>
+    <ol${ev('rules')} style="margin:0;padding-left:24px;font-size:12.5px;line-height:1.55;${cur}${dsfCssOnly(F.rules)}${ol('rules')}">${rules.map(r=>`<li dir="auto" style="margin-bottom:2px;">${esc(r)}</li>`).join('')}</ol></div>`;
+}
+let dsRul = null;
+function dsRulesOpen(){
+  if(!isAdmin) return;
+  const t = dsTermFilter || '';
+  dsRul = { term:t, text:dsRulesFor(t).join('\n'), drafts:{}, also:false }; renderDateSheet();
+}
+function dsRulesTerm(t){ const R = dsRul; R.drafts[R.term] = R.text; R.term = t; R.text = (R.drafts[t] !== undefined) ? R.drafts[t] : dsRulesFor(t).join('\n'); renderDateSheet(); }
+function dsRulesReset(){ dsRul.text = dsStdRules(dsRul.term).join('\n'); renderDateSheet(); }
+function dsRulesCancel(){ dsRul = null; renderDateSheet(); }
+async function dsRulesSave(){
+  const R = dsRul; if(!R) return;
+  const lines = dsRulesLines(R.text); DB.dsRules = DB.dsRules || {};
+  const keys = R.also ? ['_none'].concat(DS_TERMS).map(k=>k) : [R.term || '_none'];
+  keys.forEach(k=>{ DB.dsRules[k] = lines.slice(); });
+  await setData('dsrules', DB.dsRules);
+  dsFlash = 'Rules saved for ' + (R.also ? 'all terms' : esc(R.term || 'this date sheet')) + '.'; dsRul = null; renderDateSheet();
+}
+function dsRulesPanelHTML(){
+  const R = dsRul; if(!R) return '';
+  const terms = DS_TERMS.concat(['']);
+  return `<div style="border:2px solid #2a6df4;border-radius:10px;background:#f3f7ff;padding:12px 14px;margin-bottom:12px;">
+    <h3 style="margin:0 0 4px;">Rules / Instructions &mdash; term-wise</h3>
+    <p class="note-inline" style="margin:0 0 8px;">These rules are printed under the date sheet. Each term can have its own rules. Write <b>one rule on each line</b> (the numbering is added by itself).</p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;">${terms.map(t=>`<button type="button" class="tag-btn ${R.term===t?'':'ghost'}" data-t="${esc(t)}" onclick="dsRulesTerm(this.dataset.t)">${esc(t || 'Term not set')}</button>`).join('')}</div>
+    <textarea rows="10" dir="auto" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font-family:inherit;font-size:14px;" oninput="dsRul.text=this.value">${esc(R.text)}</textarea>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:600;margin:8px 0;"><input type="checkbox" style="width:auto;" ${R.also?'checked':''} onchange="dsRul.also=this.checked"> Use these same rules for all terms</label>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;"><button type="button" class="btn-gold" onclick="dsRulesSave()">&#10003; Save rules</button><button type="button" class="tag-btn" onclick="dsRulesReset()">Use the standard rules</button><button type="button" class="tag-btn ghost" onclick="dsRulesCancel()">Cancel</button></div></div>`;
+}
 function dsSheetHTML(rows, title, infoText, cols, plain){
   const F = dsfF(), on = dsfOn && !plain;
-  return `${dsBrandHTML(title, plain)}<p${on ? ` data-dsf="info" onmousedown="dsfPick('info',event)"` : ''} style="margin:8px 0;font-weight:700;${on?'cursor:pointer;':''}${dsfCssOnly(F.info)}${on && dsfSel.info ? 'outline:2px solid #2a6df4;' : ''}">${esc(infoText)}</p>${dsfTableHTML(rows, cols, plain)}`;
+  return `${dsBrandHTML(title, plain)}<p${on ? ` data-dsf="info" onmousedown="dsfPick('info',event)"` : ''} style="margin:8px 0;font-weight:700;${on?'cursor:pointer;':''}${dsfCssOnly(F.info)}${on && dsfSel.info ? 'outline:2px solid #2a6df4;' : ''}">${esc(infoText)}</p>${dsfTableHTML(rows, cols, plain)}${dsRulesHTML(rows.length ? (rows[0].term || '') : '', plain)}`;
 }
 function dsPrintPublic(){ if(dsLast) printHTML('<div>' + dsSheetHTML(dsLast.rows, dsLast.title, dsLast.info, DSF_PUB, true) + '</div>', printRotate); }
 async function dsPdfNow(){
@@ -1478,9 +1532,10 @@ function renderDateSheet(){
   if(rows.length===0){ wrap.innerHTML = flash + schoolBrandHTML('Exam Date Sheet') + '<div class="empty">No date sheet entries yet.</div>'; return; }
   const sess = Array.from(new Set(rows.map(r=>r.session).filter(Boolean))), info = 'Class: ' + dsClassFilter + '  |  Session: ' + (sess.length === 1 ? sess[0] : 'All sessions') + (dsTermFilter ? '  |  ' + dsTermFilter : '');
   dsLast = { rows, title, info };
-  wrap.innerHTML = `${flash}${(isAdmin && dsfOn) ? dsfToolbarHTML(rows) : ''}<div id="dsPrintable">${dsSheetHTML(rows, title, info, DSF_PUB, false)}</div>
+  wrap.innerHTML = `${flash}${(isAdmin && dsRul) ? dsRulesPanelHTML() : ''}${(isAdmin && dsfOn) ? dsfToolbarHTML(rows) : ''}<div id="dsPrintable">${dsSheetHTML(rows, title, info, DSF_PUB, false)}</div>
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px;">
     ${isAdmin ? '<button class="btn-gold" onclick="dsStartEdit()">&#9998; Edit this date sheet</button>' : ''}
+    ${isAdmin ? '<button class="tag-btn" onclick="dsRulesOpen()">&#128203; Edit rules</button>' : ''}
     ${isAdmin ? `<button class="tag-btn ${dsfOn?'':'ghost'}" onclick="dsfMode()">&#127912; ${dsfOn?'Close formatting':'Format date sheet (font, size, colour&hellip;)'}</button>` : ''}
     ${rotateCheckHTML()}
     <button class="tag-btn ghost" onclick="dsPrintPublic()">Print Date Sheet</button>
@@ -1498,13 +1553,11 @@ async function dsRecEditSave(id){
   const d = DB.datesheet.find(x=>x.id === id); if(!d){ dsRecEditCancel(); return; }
   const ns = g('dsRecSess') ? g('dsRecSess').value.trim() : (d.session || ''), nt = g('dsRecTermSel') ? g('dsRecTermSel').value : (d.term || '');
   if(!ns){ alert('Session / Year cannot be empty.'); return; }
-  const nsub = g('dsRecSubj') ? g('dsRecSubj').value.trim() : (d.subject || '');
-  if(!nsub){ alert('Subject name cannot be empty.'); return; }
   const changed = ns !== (d.session || '') || nt !== (d.term || ''), keep = g('dsRecKeep') && g('dsRecKeep').checked;
   if(changed && keep){
-    DB.datesheet.push(Object.assign({}, d, { id:uid(), subject:nsub, date:v, session:ns, term:nt }));      // the old entry stays exactly as it was
+    DB.datesheet.push(Object.assign({}, d, { id:uid(), date:v, session:ns, term:nt }));      // the old entry stays exactly as it was
     dsFlash = 'Saved as a new entry for ' + esc(ns) + (nt ? ', ' + esc(nt) : '') + '. The old entry is unchanged.';
-  } else { d.subject = nsub; d.date = v; d.session = ns; d.term = nt; }
+  } else { d.date = v; d.session = ns; d.term = nt; }
   await setData('datesheet', DB.datesheet);
   if(changed){ dsRecClass = d.className; if(dsRecSession !== 'All') dsRecSession = ns; if(dsRecTerm !== 'All') dsRecTerm = nt || '(not set)'; }
   dsRecEditId = ''; dsRecRefresh(); renderDateSheet();
@@ -1587,10 +1640,10 @@ function dsRecordsHTML(){
     ${rows.length ? `<table>
       <tr><th class="mono">Session</th><th>Term</th><th>Class</th><th>Subject</th><th class="mono">Date</th><th class="mono">Reporting</th><th class="mono">Timings</th><th></th></tr>
       ${rows.map(d=>{ const ed = d.id === dsRecEditId;
-        return `<tr${ed?' style="background:#f3f7ff;"':''}><td class="mono">${ed ? `<input id="dsRecSess" value="${esc(d.session||'')}" style="width:70px;padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;">` : esc(d.session||'-')}</td><td>${ed ? `<select id="dsRecTermSel" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;"><option value="" ${!d.term?'selected':''}>&mdash;</option>${DS_TERMS.map(t=>`<option ${d.term===t?'selected':''}>${t}</option>`).join('')}</select>` : esc(d.term||'-')}</td><td>${esc(d.className)}</td><td>${ed ? `<input id="dsRecSubj" value="${esc(d.subject||'')}" style="width:150px;padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;" onkeydown="if(event.key==='Enter')dsRecEditSave('${esc(d.id)}')">` : esc(d.subject)}</td>
+        return `<tr${ed?' style="background:#f3f7ff;"':''}><td class="mono">${ed ? `<input id="dsRecSess" value="${esc(d.session||'')}" style="width:70px;padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;">` : esc(d.session||'-')}</td><td>${ed ? `<select id="dsRecTermSel" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;"><option value="" ${!d.term?'selected':''}>&mdash;</option>${DS_TERMS.map(t=>`<option ${d.term===t?'selected':''}>${t}</option>`).join('')}</select>` : esc(d.term||'-')}</td><td>${esc(d.className)}</td><td>${esc(d.subject)}</td>
         <td class="mono">${ed ? `<input type="date" id="dsRecDate" value="${esc(d.date||'')}" style="padding:5px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;" onkeydown="if(event.key==='Enter')dsRecEditSave('${esc(d.id)}')">` : fmtDate(d.date)}</td>
         <td class="mono">${esc(d.arrivalTime||'-')}</td><td class="mono">${esc(d.time||'-')}${d.endTime?' to '+esc(d.endTime):''}</td>
-        <td style="white-space:nowrap;">${ed ? `<button class="btn-gold" style="padding:4px 12px;font-size:12px;" onclick="dsRecEditSave('${esc(d.id)}')">&#10003; Save</button> <label style="font-size:11px;font-weight:400;display:inline-flex;gap:3px;align-items:center;" title="Only matters if you change the Term or Session"><input type="checkbox" id="dsRecKeep" style="width:auto;" checked> keep old as it was</label> <button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditCancel()">Cancel</button> <a href="#" style="font-size:11px;" title="Change time, add or remove papers" onclick="dsRecEditCancel();editDatesheetEntry('${esc(d.id)}');return false;">more&hellip;</a>`
+        <td style="white-space:nowrap;">${ed ? `<button class="btn-gold" style="padding:4px 12px;font-size:12px;" onclick="dsRecEditSave('${esc(d.id)}')">&#10003; Save</button> <label style="font-size:11px;font-weight:400;display:inline-flex;gap:3px;align-items:center;" title="Only matters if you change the Term or Session"><input type="checkbox" id="dsRecKeep" style="width:auto;" checked> keep old as it was</label> <button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditCancel()">Cancel</button> <a href="#" style="font-size:11px;" title="Change subject, time, term or session" onclick="dsRecEditCancel();editDatesheetEntry('${esc(d.id)}');return false;">more&hellip;</a>`
           : `<button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="dsRecEditStart('${esc(d.id)}')">Edit</button> <button class="tag-btn danger" style="padding:4px 10px;font-size:12px;" onclick="deleteDatesheetEntry('${esc(d.id)}')">Remove</button>`}</td></tr>`; }).join('')}
     </table>` : '<div class="empty">No entries for this selection.</div>'}`;
 }
@@ -1610,6 +1663,7 @@ function dsStartEdit(){
   dsEdit = { className:dsClassFilter, origIds:rows.map(r=>r.id), origSession:rows[0].session || '', origTerm:rows[0].term || '', session:rows[0].session || '', term:rows[0].term || '', keep:true,
     allArr:rows[0].arrivalTime || DS_DEF.arr, allStart:rows[0].time || DS_DEF.start, allEnd:rows[0].endTime || DS_DEF.end,
     rows:rows.map(r=>({ subject:r.subject || '', date:r.date || '', arrival:r.arrivalTime || '', start:r.time || '', end:r.endTime || '' })) };
+  dsEdit.rulesText = dsRulesFor(dsEdit.term).join('\n'); dsEdit.rulesDirty = false;
   renderDateSheet();
 }
 function renderDateSheetEdit(){
@@ -1621,7 +1675,7 @@ function renderDateSheetEdit(){
     <p class="note-inline" style="margin:0 0 10px;">Change any subject, date or time, add or remove papers, and set the <b>Session (year)</b> and <b>Term</b> this date sheet belongs to.</p>
     <div class="row-2" style="margin-bottom:8px;">
       <div class="field"><label>Session / Year</label><input value="${esc(E.session)}" oninput="dsEdit.session=this.value"></div>
-      <div class="field"><label>Term</label><select onchange="dsEdit.term=this.value"><option value="" ${!E.term?'selected':''}>&mdash; not set &mdash;</option>${DS_TERMS.map(t=>`<option ${E.term===t?'selected':''}>${esc(t)}</option>`).join('')}${E.term && !DS_TERMS.includes(E.term) ? `<option selected>${esc(E.term)}</option>` : ''}</select></div>
+      <div class="field"><label>Term</label><select onchange="dsEdit.term=this.value;if(!dsEdit.rulesDirty)dsEdit.rulesText=dsRulesFor(this.value).join('\n');renderDateSheet()"><option value="" ${!E.term?'selected':''}>&mdash; not set &mdash;</option>${DS_TERMS.map(t=>`<option ${E.term===t?'selected':''}>${esc(t)}</option>`).join('')}${E.term && !DS_TERMS.includes(E.term) ? `<option selected>${esc(E.term)}</option>` : ''}</select></div>
     </div>
     <label style="display:flex;gap:8px;align-items:flex-start;font-weight:600;margin:0 0 10px;"><input type="checkbox" style="width:auto;margin-top:3px;" ${E.keep?'checked':''} onchange="dsEdit.keep=this.checked"> <span>Keep the old date sheet exactly as it was in the records <small style="font-weight:400;color:var(--muted);">(your changes are saved as a new date sheet &mdash; so change the Session or Term above). Untick to update the old one itself.</small></span></label>
     <div style="border:1px solid var(--line);border-radius:8px;background:#fff;padding:10px 12px;margin:0 0 10px;">
@@ -1642,6 +1696,11 @@ function renderDateSheetEdit(){
         <td><input style="${inp}" value="${esc(r.end)}" placeholder="optional" oninput="dsEdit.rows[${i}].end=this.value"></td>
         <td><button type="button" class="tag-btn danger" style="padding:3px 9px;" title="Remove this paper" onclick="dsEditRemove(${i})">&times;</button></td></tr>`).join('')}
     </table></div>
+    <div style="border:1px solid var(--line);border-radius:8px;background:#fff;padding:10px 12px;margin-top:12px;">
+      <b>Rules / Instructions for ${esc(E.term || 'this date sheet')}</b> <small style="color:var(--muted);">&mdash; printed under the date sheet. One rule on each line; change, add or delete lines as you like.</small>
+      <textarea rows="8" dir="auto" style="width:100%;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:6px;font-family:inherit;font-size:14px;" oninput="dsEdit.rulesText=this.value;dsEdit.rulesDirty=true">${esc(E.rulesText || '')}</textarea>
+      <button type="button" class="tag-btn ghost" style="margin-top:6px;padding:3px 10px;font-size:12px;" onclick="dsEdit.rulesText=dsStdRules(dsEdit.term).join('\n');dsEdit.rulesDirty=false;renderDateSheet()">Use the standard rules</button>
+    </div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;">
       <button type="button" class="tag-btn" onclick="dsEditAdd()">+ Add paper</button>
       <button type="button" class="btn-gold" onclick="dsEditSave()">&#10003; Save date sheet</button>
@@ -1662,6 +1721,8 @@ async function dsEditSave(){
   if(!E.keep) DB.datesheet = DB.datesheet.filter(d=>!E.origIds.includes(d.id));
   rows.forEach(r=>DB.datesheet.push({ id:uid(), session, term, className:E.className, subject:r.subject.trim(), date:r.date, arrivalTime:(r.arrival || '').trim(), time:(r.start || '').trim(), endTime:(r.end || '').trim() }));
   await setData('datesheet', DB.datesheet);
+  DB.dsRules = DB.dsRules || {}; DB.dsRules[term || '_none'] = dsRulesLines(E.rulesText);
+  await setData('dsrules', DB.dsRules);
   dsSessionFilter = session; dsTermFilter = term; dsFlash = E.keep ? 'Saved as a new date sheet (' + esc(session) + (term ? ', ' + esc(term) : '') + '). The old one is still in the records, unchanged.' : 'Date sheet updated.';
   dsEdit = null; renderDateSheet();
   if(typeof renderAdminPanel === 'function'){ try{ renderAdminPanel(); }catch(e){} }
