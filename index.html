@@ -7383,21 +7383,29 @@ function pgAddHTML(){
 function pgRecentRowHTML(r){
   const ip = 'padding:4px 8px;border:1px solid var(--line);border-radius:6px;font-size:12px;';
   return `<div style="padding:8px 10px;border-bottom:1px solid var(--line);">
-    <div style="display:flex;gap:8px;align-items:flex-start;"><span dir="auto" style="flex:1;white-space:pre-line;font-size:13px;">${esc(pgShort(r.text,200))}<br><small style="color:var(--muted);">${esc(r.type)}${r.smart===false?' &middot; Full syllabus only':''}${r.textUr?' &middot; Urdu &#10003;':''}</small></span><button type="button" class="tag-btn" style="padding:2px 8px;font-size:11px;" onclick="PG.add.editRid='${r.id}';pgRenderBody()">Edit</button><button type="button" class="tag-btn danger" style="padding:2px 8px;font-size:11px;" onclick="pgDeleteFromAdd('${r.id}')">Delete</button></div>
+    <div style="display:flex;gap:8px;align-items:flex-start;"><span dir="auto" style="flex:1;white-space:pre-line;font-size:13px;">${esc(pgShort(r.text,200))}<br><small style="color:var(--muted);">${esc(r.type)}${r.smart===false?' &middot; Full syllabus only':''}${r.textUr?' &middot; Urdu &#10003;':''}</small></span><button type="button" class="tag-btn" style="padding:2px 8px;font-size:11px;" onclick="pgRecentEditStart('${r.id}')">Edit</button><button type="button" class="tag-btn danger" style="padding:2px 8px;font-size:11px;" onclick="pgDeleteFromAdd('${r.id}')">Delete</button></div>
     <div style="display:flex;gap:8px;margin-top:6px;align-items:center;"><input list="pgreList" value="${esc(r.chapter||'')}" placeholder="chapter" style="flex:1;${ip}" onchange="pgQuickSet('${r.id}','chapter',this)"><input list="pgTopList" value="${esc(r.topic||'')}" placeholder="topic" style="flex:1;${ip}" onchange="pgQuickSet('${r.id}','topic',this)"><input type="number" min="0.5" step="0.5" value="${esc(r.marks)}" style="width:70px;${ip}" onchange="pgQuickSet('${r.id}','marks',this)"><small style="color:var(--muted);">marks</small></div></div>`;
 }
 function pgRecentEditHTML(r){
-  const sen = pgSenior(PG.cls), U = 'font-family:'+PG_UR_FONT+';';
-  return `<div style="padding:10px;border-bottom:1px solid var(--line);background:#f8f9fb;">
-    <div class="field"><label>Question${sen?' (English)':''} &mdash; for MCQ put each option on a new line</label><textarea id="pgreText" rows="3" dir="auto">${esc(r.text)}</textarea></div>
-    ${sen ? `<div class="field"><label>Urdu version (اردو)</label><textarea id="pgreUr" rows="3" dir="rtl" style="${U}">${esc(r.textUr||'')}</textarea></div>` : `<div class="field"><label>Language</label><select id="pgreLang"><option value="en" ${pgLangSel(r)==='en'?'selected':''}>English</option><option value="ur" ${pgLangSel(r)==='ur'?'selected':''}>اردو (Urdu)</option><option value="both" ${pgLangSel(r)==='both'?'selected':''}>Dual (English + اردو)</option></select></div>
-      <div class="field"><label>Urdu version (اردو) &mdash; only for Dual</label><textarea id="pgreUr" rows="3" dir="rtl" style="${U}">${esc(r.textUr||'')}</textarea></div>`}
-    <div class="field"><label>Answer / Solution (optional)</label><textarea id="pgreAns" rows="2" dir="auto">${esc(r.answer||'')}</textarea></div>
-    <div class="row-2"><div class="field"><label>Type</label><select id="pgreType">${pgOpts(pgSenior(PG.cls)?PG_SENIOR_TYPES:PG_TYPES, r.type)}</select></div><div class="field"><label>Source</label><select id="pgreSource">${pgOpts(PG_SOURCES, r.source)}</select></div></div>
-    <div class="row-2"><div class="field"><label>Chapter / Unit</label><input id="pgreChapter" list="pgreChList" value="${esc(r.chapter||'')}"><datalist id="pgreChList">${pgChapters().map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>Marks</label><input id="pgreMarks" type="number" min="0.5" step="0.5" value="${esc(r.marks)}"></div></div>
-    <div class="field"><label>Topic</label><input id="pgreTopic" list="pgTopList" dir="auto" value="${esc(r.topic||'')}"></div>
-    <label style="display:flex;gap:8px;align-items:center;font-weight:600;margin:2px 0 10px;"><input id="pgreSmart" type="checkbox" style="width:auto;" ${r.smart!==false?'checked':''}> &#10003; In Smart syllabus <small style="font-weight:400;color:var(--muted);">(untick = Full syllabus only)</small></label>
-    <button type="button" class="btn-gold" onclick="pgRecentSave('${r.id}')">Save changes</button> <button type="button" class="tag-btn ghost" onclick="PG.add.editRid='';pgRenderBody()">Cancel</button></div>`;
+  const sen = pgSenior(PG.cls), U = 'font-family:' + PG_UR_FONT + ';', ip = 'width:100%;padding:6px 8px;border:1px solid #2a6df4;border-radius:6px;font-family:inherit;font-size:13px;', ent = `onkeydown="if(event.key==='Enter')pgRecentSave('${r.id}')"`;
+  return `<div id="pgreBox" style="padding:10px;border-bottom:1px solid var(--line);background:#f3f7ff;outline:2px solid #2a6df4;outline-offset:-2px;">
+    <div class="field" style="margin:0 0 8px;"><label>Question${sen?' (English)':''} <small style="font-weight:400;color:var(--muted);">&mdash; for an MCQ put each option on a new line</small></label><textarea id="pgreText" rows="3" dir="auto" style="${ip}">${esc(r.text)}</textarea></div>
+    <div style="display:grid;grid-template-columns:2fr 2fr 90px;gap:8px;">
+      <div class="field" style="margin:0;"><label>Chapter / Unit</label><input id="pgreChapter" list="pgreList" value="${esc(r.chapter||'')}" style="${ip}" ${ent}></div>
+      <div class="field" style="margin:0;"><label>Topic</label><input id="pgreTopic" list="pgTopList" dir="auto" value="${esc(r.topic||'')}" style="${ip}" ${ent}></div>
+      <div class="field" style="margin:0;"><label>Marks</label><input id="pgreMarks" type="number" min="0.5" step="0.5" value="${esc(r.marks)}" style="${ip}" ${ent}></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-top:8px;align-items:end;">
+      <div class="field" style="margin:0;"><label>Type</label><select id="pgreType" style="${ip}">${pgOpts(pgSenior(PG.cls)?PG_SENIOR_TYPES:PG_TYPES, r.type)}</select></div>
+      <div class="field" style="margin:0;"><label>Source</label><select id="pgreSource" style="${ip}">${pgOpts(PG_SOURCES, r.source)}</select></div>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:600;padding-bottom:6px;"><input id="pgreSmart" type="checkbox" style="width:auto;" ${r.smart!==false?'checked':''}> In Smart syllabus</label>
+    </div>
+    <details style="margin-top:8px;"><summary style="cursor:pointer;font-weight:600;font-size:13px;">More: answer, language, Urdu version</summary>
+      <div class="field" style="margin:8px 0 0;"><label>Answer / Solution (optional)</label><textarea id="pgreAns" rows="2" dir="auto" style="${ip}">${esc(r.answer||'')}</textarea></div>
+      ${sen ? `<div class="field" style="margin:8px 0 0;"><label>Urdu version (اردو)</label><textarea id="pgreUr" rows="3" dir="rtl" style="${ip}${U}">${esc(r.textUr||'')}</textarea></div>` : `<div class="field" style="margin:8px 0 0;"><label>Language</label><select id="pgreLang" style="${ip}"><option value="en" ${pgLangSel(r)==='en'?'selected':''}>English</option><option value="ur" ${pgLangSel(r)==='ur'?'selected':''}>اردو (Urdu)</option><option value="both" ${pgLangSel(r)==='both'?'selected':''}>Dual (English + اردو)</option></select></div>
+        <div class="field" style="margin:8px 0 0;"><label>Urdu version (اردو) &mdash; only for Dual</label><textarea id="pgreUr" rows="3" dir="rtl" style="${ip}${U}">${esc(r.textUr||'')}</textarea></div>`}
+    </details>
+    <div style="display:flex;gap:8px;margin-top:10px;"><button type="button" class="btn-gold" onclick="pgRecentSave('${r.id}')">&#10003; Save</button><button type="button" class="tag-btn ghost" onclick="pgRecentEditCancel()">Cancel</button></div></div>`;
 }
 async function pgRecentSave(id){
   if(!pgOK()) return;
@@ -7408,23 +7416,27 @@ async function pgRecentSave(id){
   if(pgSenior(PG.cls)){ const u = g('pgreUr').value.trim(); rec.textUr = u; rec.lang = u ? 'both' : 'en'; } else { rec.lang = g('pgreLang').value; if(rec.lang==='both') rec.textUr = g('pgreUr').value.trim(); }
   [PG.bank.find(q=>q.id===id), PG.add.recent.find(q=>q.id===id)].forEach(q=>{ if(q) Object.assign(q, rec); });
   PG.add.editRid = '';
-  await pgSaveBank(); pgRenderBody();
+  if(await pgSaveBank()) pgAddListRefresh(); else pgRenderBody();
 }
 function pgAddFiltered(){
   const f = PG.add.flt, t = (f.q||'').trim().toLowerCase();
   return PG.bank.slice().reverse().filter(q=>(!f.chapter || q.chapter===f.chapter) && (!f.type || q.type===f.type) && (!t || (q.text||'').toLowerCase().includes(t) || (q.textUr||'').includes(t)));
 }
-function pgAddListHTML(){
+function pgAddListHTML(){ return '<div id="pgAddListWrap">' + pgAddListInnerHTML() + '</div>'; }
+function pgAddListRefresh(){ const w = document.getElementById('pgAddListWrap'); if(w) w.innerHTML = pgAddListInnerHTML(); else pgRenderBody(); }   // only the list is redrawn, so the page does not jump
+function pgRecentEditStart(id){ PG.add.editRid = id; pgAddListRefresh(); const b = document.getElementById('pgreBox'); if(b) b.scrollIntoView({ block:'nearest' }); const t = document.getElementById('pgreText'); if(t) t.focus(); }
+function pgRecentEditCancel(){ PG.add.editRid = ''; pgAddListRefresh(); }
+function pgAddListInnerHTML(){
   const A = PG.add, f = A.flt, list = pgAddFiltered(), shown = list.slice(0, A.showN || 50);
   if(!PG.bank.length) return '<div class="empty" style="margin-top:16px;">No questions yet for this subject.</div>';
   return `<h4 style="margin:22px 0 6px;">All questions &mdash; ${esc(PG.cls)} ${esc(PG.subject)} (${PG.bank.length}), newest first</h4>
     <datalist id="pgreList">${pgChapters().map(c=>`<option value="${esc(c)}">`).join('')}</datalist>${pgTopicList()}
-    <div class="row-2"><div class="field"><label>Chapter</label><select onchange="PG.add.flt.chapter=this.value;PG.add.showN=50;pgRenderBody()">${pgOpts(pgChapters(), f.chapter, 'All chapters')}</select></div><div class="field"><label>Type</label><select onchange="PG.add.flt.type=this.value;PG.add.showN=50;pgRenderBody()">${pgOpts(pgSenior(PG.cls)?PG_SENIOR_TYPES:PG_TYPES, f.type, 'All')}</select></div></div>
-    <div class="field"><label>Search (press Enter)</label><input value="${esc(f.q||'')}" onchange="PG.add.flt.q=this.value;PG.add.showN=50;pgRenderBody()"></div>
+    <div class="row-2"><div class="field"><label>Chapter</label><select onchange="PG.add.flt.chapter=this.value;PG.add.showN=50;pgAddListRefresh()">${pgOpts(pgChapters(), f.chapter, 'All chapters')}</select></div><div class="field"><label>Type</label><select onchange="PG.add.flt.type=this.value;PG.add.showN=50;pgAddListRefresh()">${pgOpts(pgSenior(PG.cls)?PG_SENIOR_TYPES:PG_TYPES, f.type, 'All')}</select></div></div>
+    <div class="field"><label>Search (press Enter)</label><input value="${esc(f.q||'')}" onchange="PG.add.flt.q=this.value;PG.add.showN=50;pgAddListRefresh()"></div>
     ${pgRecentBulkHTML(list.length)}
     <p class="note-inline" style="margin:6px 0;">Showing ${shown.length} of ${list.length}. Change a chapter or marks right in the row, or press Edit for everything.</p>
     <div style="border:1px solid var(--line);border-radius:6px;background:#fff;">${shown.map(r=>A.editRid===r.id ? pgRecentEditHTML(r) : pgRecentRowHTML(r)).join('') || '<div class="empty">No questions match.</div>'}</div>
-    ${list.length > shown.length ? `<button type="button" class="tag-btn" style="margin-top:8px;" onclick="PG.add.showN=(PG.add.showN||50)+50;pgRenderBody()">Show 50 more</button>` : ''}`;
+    ${list.length > shown.length ? `<button type="button" class="tag-btn" style="margin-top:8px;" onclick="PG.add.showN=(PG.add.showN||50)+50;pgAddListRefresh()">Show 50 more</button>` : ''}`;
 }
 function pgTopicWords(t){ return String(t||'').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w=>w.length>=4 || (/[\u0600-\u06FF]/.test(w) && w.length>=2)); }
 function pgGuessTopic(q){
