@@ -5893,7 +5893,7 @@ function pgRenderPaper(){
   if(!w) return;
   const p = PG.paper;
   if(!p){ w.innerHTML=''; return; }
-  pfEnsure();
+  pfEnsure(); pgDuesEnsure();
   const inPaper = new Set(PG_TYPES.flatMap(t=>(p.sections[t]||[]).map(q=>q.id)));
   let n = 0, lastPart = '';
   const both = pgHasBoth(p);
@@ -5939,6 +5939,7 @@ function pgRenderPaper(){
       <button type="button" class="tag-btn" onclick="pgPrintKey('sub')">Subjective Answer Key</button>
       <button type="button" class="tag-btn ghost" onclick="pgPrint()">Print both together</button>` : `<button type="button" class="btn-gold" onclick="pgPrint()">Print / Save as PDF</button>
       <button type="button" class="tag-btn" onclick="pgPrintKey()">Print Answer Key</button>`}
+      <button type="button" class="tag-btn" onclick="var e=document.getElementById('pgStuPanel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'})">&#128176; Pending dues / student papers</button>
       <button type="button" class="tag-btn" onclick="pfToggle()">&#127912; Format paper (font, size, bubble circles&hellip;)</button>
       <button type="button" class="tag-btn" onclick="pgSavePaper()">Save Paper</button>
       <button type="button" class="tag-btn ghost" onclick="PG.paper=null;renderPaperGenerator()">Close Paper</button>
@@ -6169,16 +6170,49 @@ function pgStuRoster(p){
     .sort((a,b)=>String(a.rollNo).localeCompare(String(b.rollNo), undefined, {numeric:true}))
     .map(e=>({ e, st: DB.students.find(x=>x.id===e.studentId) })).filter(x=>x.st);
 }
-function pgStuCount(){ const el = document.getElementById('pgStuCnt'); if(el && PG.paper) el.textContent = pgStuRoster(PG.paper).filter(x=>PG.stu.sel[x.st.id]).length; }
+/* ---------------- PENDING DUES: papers are printed only for students whose dues are clear (the admin can skip) ---------------- */
+function pgDuesOf(sid){ return Math.max(0, Math.round(feeSum((DB.feeRecords || []).filter(r=>r.studentId === sid)).pending || 0)); }
+function pgDuesEnsure(){ if(DB._feeLoaded || PG._duesLoading) return; PG._duesLoading = true; feeLoad().then(()=>{ PG._duesLoading = false; PG._duesErr = ''; if(PG.paper) pgRenderPaper(); }).catch(e=>{ PG._duesLoading = false; PG._duesErr = (e && e.message) || String(e); console.error(e); if(PG.paper) pgRenderPaper(); }); }
+function pgDuesSummaryHTML(r){
+  if(PG._duesErr) return `<div class="msg-err" style="margin:4px 0;">The fee records could not be loaded (${esc(PG._duesErr)}), so the dues cannot be checked yet.</div>`;
+  if(!DB._feeLoaded) return '<span style="color:var(--muted);">Checking the fee records&hellip;</span>';
+  if(!r.length) return `<span style="color:var(--muted);">No students are enrolled in Class ${esc(PG.paper.cls)} for the session ${esc(PG.stu.session)}, so there is nothing to check. Change the session above.</span>`;
+  const owing = r.filter(x=>pgDuesOf(x.st.id) > 0), total = owing.reduce((a,x)=>a + pgDuesOf(x.st.id), 0);
+  return `<b>${owing.length}</b> of <b>${r.length}</b> students of Class ${esc(PG.paper.cls)} have pending dues${owing.length ? ' (total ' + rs(total) + ')' : ''}. ${owing.length ? `<button type="button" class="tag-btn ghost" style="padding:2px 9px;font-size:12px;" onclick="PG.stu.showDues=!PG.stu.showDues;pgRenderPaper()">${PG.stu.showDues ? 'Hide' : 'Show'} the list</button>` : ''}`
+    + (PG.stu.showDues && owing.length ? `<div style="overflow-x:auto;"><table style="margin-top:8px;"><tr><th>Roll</th><th>Name</th><th>This session</th><th>Earlier</th><th>Total pending</th></tr>${owing.map(x=>{ const sid = x.st.id, cur = Math.max(0, Math.round(feeSum(feeRows(sid, PG.stu.session)).pending || 0)), tot = pgDuesOf(sid); return `<tr><td class="mono">${esc(x.e.rollNo)}</td><td>${esc(x.st.name)}</td><td class="mono">${rs(cur)}</td><td class="mono">${rs(Math.max(0, tot - cur))}</td><td class="mono" style="color:#b00020;font-weight:700;">${rs(tot)}</td></tr>`; }).join('')}</table></div>` : '');
+}
+function pgDuesWarnHTML(){
+  if(!PG.paper) return '';
+  if(PG._duesErr) return '<span style="color:#b00020;font-weight:600;">The fee records could not be loaded &mdash; the dues cannot be checked.</span>';
+  if(!DB._feeLoaded) return '<span style="color:var(--muted);">Checking the fee records&hellip;</span>';
+  const owing = pgStuRoster(PG.paper).filter(x=>PG.stu.sel[x.st.id] && pgDuesOf(x.st.id) > 0);
+  if(!owing.length) return '<span style="color:#1a7f37;font-weight:600;">&#10003; No selected student has pending dues.</span>';
+  return `<span style="color:#b00020;font-weight:700;">${owing.length} selected student${owing.length>1?'s have':' has'} pending dues${PG.stu.skipDues ? ' &mdash; the check is skipped (admin).' : ' &mdash; their papers will not print until the dues are cleared.'}</span>`;
+}
+function pgStuSkipDues(on){
+  if(!isAdmin){ alert('Only the admin can skip the pending dues check.'); pgRenderPaper(); return; }
+  if(on && !confirm('Skip the pending dues check?\n\nPapers will be printed even for students who still have pending dues. Only the admin should do this.')){ pgRenderPaper(); return; }
+  PG.stu.skipDues = !!on; pgRenderPaper();
+}
+function pgStuClearOnly(){ PG.stu.sel = {}; pgStuRoster(PG.paper).forEach(x=>{ if(pgDuesOf(x.st.id) === 0) PG.stu.sel[x.st.id] = true; }); pgRenderPaper(); }
+function pgStuCount(){ const el = document.getElementById('pgStuCnt'); if(el && PG.paper) el.textContent = pgStuRoster(PG.paper).filter(x=>PG.stu.sel[x.st.id]).length; document.querySelectorAll('.pgDuesWarn').forEach(w=>{ w.innerHTML = pgDuesWarnHTML(); }); }
 function pgStuAll(on){ PG.stu.sel = {}; if(on) pgStuRoster(PG.paper).forEach(x=>{ PG.stu.sel[x.st.id] = true; }); pgRenderPaper(); }
 function pgStuPanelHTML(p){
   const r = pgStuRoster(p), S = PG.stu, mcq = (p.sections.MCQ || []).length;
-  return `<div class="admin-block" style="margin-top:18px;background:#fff;"><h3 style="font-size:15px;">Papers for students (cover + MCQ bubble sheet)</h3>
+  return `<div class="admin-block" id="pgStuPanel" style="margin-top:18px;background:#fff;"><h3 style="font-size:15px;">Papers for students (cover + MCQ bubble sheet)</h3>
     <p class="note-inline" style="margin:-4px 0 10px;">Each selected student gets their own printed paper: a cover with their name, class and roll no, the total marks (${pgPaperTotal(p)}), empty boxes for obtained marks and signatures, a small bubble sheet for the ${mcq} MCQ(s) and then the questions on the same page, with larger MCQ text. Every student also gets a <b>Paper Code (1 to 5)</b>, and each code has its own order of MCQs, Fill in the Blanks, True/False, Match, Short and Long questions; student 6 gets code 1 again, student 7 gets code 2, and so on. The Answer Key prints a separate key page for every code. Exam name above (e.g. 2nd Term) is printed on the cover.</p>
     <div class="row-2"><div class="field"><label>Session of the students</label><input value="${esc(S.session)}" onchange="PG.stu.session=this.value.trim();PG.stu.sel={};pgRenderPaper()"></div>
     <div class="field" style="display:flex;gap:8px;align-items:flex-end;"><button type="button" class="tag-btn" onclick="pgStuAll(true)">Select all</button><button type="button" class="tag-btn ghost" onclick="pgStuAll(false)">Select none</button></div></div>
-    ${r.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;margin:8px 0 12px;">${r.map(x=>`<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:0;"><input type="checkbox" style="width:auto;" ${S.sel[x.st.id]?'checked':''} onchange="PG.stu.sel['${x.st.id}']=this.checked;pgStuCount()"> <span class="mono">${esc(x.e.rollNo)}</span> ${esc(x.st.name)}</label>`).join('')}</div>
-    <p style="margin:0 0 8px;font-weight:600;">Selected students: <span id="pgStuCnt">${r.filter(x=>S.sel[x.st.id]).length}</span></p>
+    <div style="border:2px solid #e8a900;border-radius:8px;background:#fff8e1;padding:10px 14px;margin:10px 0;">
+      <h4 style="margin:0 0 4px;font-size:15px;">&#128176; Pending dues</h4>
+      <div style="margin:0 0 6px;">${pgDuesSummaryHTML(r)}</div>
+      <small style="color:var(--muted);display:block;margin-bottom:6px;">A student's paper is printed only when all dues (fees) are cleared. Students with dues are shown in red below; trying to print their paper gives an error.</small>
+      <div class="pgDuesWarn" style="margin:4px 0;">${pgDuesWarnHTML()}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;"><button type="button" class="tag-btn" onclick="pgStuClearOnly()">Select only students with clear dues</button>
+      <label style="display:inline-flex;gap:6px;align-items:center;font-weight:600;color:#b00020;${isAdmin?'':'opacity:.6;'}"><input type="checkbox" style="width:auto;" ${S.skipDues?'checked':''} ${isAdmin?'':'disabled'} onchange="pgStuSkipDues(this.checked)"> Admin: skip the pending dues check ${isAdmin?'':'(only the admin can use this)'}</label></div></div>
+    ${r.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;margin:8px 0 12px;">${r.map(x=>{ const dz = DB._feeLoaded ? pgDuesOf(x.st.id) : -1; return `<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:0;"><input type="checkbox" style="width:auto;" ${S.sel[x.st.id]?'checked':''} onchange="PG.stu.sel['${x.st.id}']=this.checked;pgStuCount()"> <span class="mono">${esc(x.e.rollNo)}</span> ${esc(x.st.name)}${dz > 0 ? ` <span style="margin-left:auto;color:#b00020;font-weight:700;font-size:12px;white-space:nowrap;">Dues ${rs(dz)}</span>` : (dz === 0 ? ' <span style="margin-left:auto;color:#1a7f37;font-size:12px;">&#10003;</span>' : '')}</label>`; }).join('')}</div>
+    <p style="margin:0 0 4px;font-weight:600;">Selected students: <span id="pgStuCnt">${r.filter(x=>S.sel[x.st.id]).length}</span></p>
+    <div class="pgDuesWarn" style="margin:0 0 8px;">${pgDuesWarnHTML()}</div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;">${pgHasBoth(p) ? `<button type="button" class="btn-gold" onclick="pgPrintStudents('obj')">Print Objective papers</button><button type="button" class="btn-gold" onclick="pgPrintStudents('sub')">Print Subjective papers</button><button type="button" class="tag-btn ghost" onclick="pgPrintStudents()">Print both together</button>` : `<button type="button" class="btn-gold" onclick="pgPrintStudents()">Print papers for selected students</button>`}</div>` : `<div class="empty">No students are enrolled in ${esc(p.cls)} for session ${esc(S.session)}.</div>`}
   </div>`;
 }
@@ -6212,10 +6246,16 @@ function pgVersioned(p, code){            /* code = 1..5: every section's questi
   return { ...p, code, mcqBig:true, compact:true, sections };
 }
 function pgAnsLetter(a){ const t = String(a||'').trim(); const m = t.match(/^\(?\s*([A-Da-d])\s*[\)\.\:\-]?(\s|$)/); return m ? m[1].toUpperCase() : (t ? t.slice(0,14) : '?'); }
-function pgPrintStudents(part){
+async function pgPrintStudents(part){
   if(!pgOK() || !PG.paper) return; pgEnsureTestNo();
   const p = part ? pgPart(PG.paper, part) : PG.paper, picked = pgStuRoster(p).filter(x=>PG.stu.sel[x.st.id]);
   if(!picked.length){ alert('Select at least one student first.'); return; }
+  try{ await feeLoad(); }catch(e){ console.error(e); alert('ERROR: the fee records could not be loaded, so the pending dues cannot be checked. Please try again.'); return; }
+  const owing = picked.filter(x=>pgDuesOf(x.st.id) > 0);
+  if(owing.length && !(PG.stu.skipDues && isAdmin)){
+    alert('ERROR: the papers cannot be printed.\n\n' + owing.length + ' selected student(s) have pending dues:\n' + owing.slice(0, 12).map(x=>'  \u2022 ' + x.e.rollNo + '  ' + x.st.name + ' \u2014 ' + rs(pgDuesOf(x.st.id))).join('\n') + (owing.length > 12 ? '\n  \u2026 and ' + (owing.length - 12) + ' more' : '') + '\n\nA paper is printed only after the dues are cleared (Fee Card). Untick these students, or press "Select only students with clear dues". Only the admin can skip this check.');
+    pgRenderPaper(); return;
+  }
   const hasMcq = pgCanShuffle(p), bodies = {};
   /* cover (+ small MCQ bubble sheet) and the questions share ONE page; every student ALWAYS starts on a fresh page and a student's extra page never holds another student's data.
      Paper code cycles 1..5; every code has its own order of MCQs, Fill, True/False, Match, Short and Long questions. */
