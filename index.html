@@ -6126,17 +6126,17 @@ const PF_GROUPS = [
   ['Cover (above the questions)', [['cvBand','School name band (name, address, test no.)'],['cvPhoto','Student photo (top corner)'],['cvInfo','Student info (name, class, roll no., subject, date)'],['cvMarks','Total / Obtained marks box'],['cvSign','Signatures row'],['cvBubbleTitle','"MCQs Answer Sheet" bar'],['cvBubble','Bubble sheet table (Q, A B C D)']]],
   ['Paper (below the cover)', [['body','Whole paper (base style)'],['secHead','Section heading (Q.1 \u2014 ...)'],['secInstr','Instruction line'],['sec:MCQ','MCQs'],['mcqOpt','MCQ options (a) (b) (c) (d)'],['sec:Short','Short questions'],['sec:Long','Long questions'],['sec:Fill','Fill in the blanks'],['sec:TF','True / False'],['sec:Match','Match the columns']]]
 ];
-PG.pf = { fmt:{}, bubble:14, photoPos:'right', photoH:56, on:false, sel:{}, T:'cvInfo', add:false, key:'', timer:null };
+PG.pf = { fmt:{}, bubble:14, photoPos:'right', photoMm:45, on:false, sel:{}, T:'cvInfo', add:false, key:'', timer:null };
 let PF_HOOKS = false;
 function pfSelKeys(){ const ks = Object.keys(PG.pf.sel || {}); return ks.length ? ks : [PG.pf.T]; }
 function pfC(t){ return dsfCssOnly(PG.pf.fmt[t]) + ((PF_HOOKS && pfSelKeys().indexOf(t) >= 0) ? 'outline:2px solid #2a6df4;outline-offset:1px;' : ''); }
 function pfH(t){ return PF_HOOKS ? ` data-pf="${t}" onmousedown="pfPick('${t}',event)"` : ''; }
-function pfSaveSoon(){ clearTimeout(PG.pf.timer); PG.pf.timer = setTimeout(async ()=>{ if(!pgOK() || !PG.pf.key) return; try{ await fsDb.collection(PG_COLLECTION).doc(PG.pf.key).set({ fmt:PG.pf.fmt, bubble:PG.pf.bubble, photoPos:PG.pf.photoPos, photoH:PG.pf.photoH, cls:PG.cls }); }catch(e){ console.error(e); } }, 600); }
+function pfSaveSoon(){ clearTimeout(PG.pf.timer); PG.pf.timer = setTimeout(async ()=>{ if(!pgOK() || !PG.pf.key) return; try{ await fsDb.collection(PG_COLLECTION).doc(PG.pf.key).set({ fmt:PG.pf.fmt, bubble:PG.pf.bubble, photoPos:PG.pf.photoPos, photoMm:PG.pf.photoMm, cls:PG.cls }); }catch(e){ console.error(e); } }, 600); }
 async function pfEnsure(){
   if(!PG.cls || !pgOK()) return;
   const key = 'paperfmt__' + PG.cls; if(PG.pf.key === key) return;
-  PG.pf.key = key; PG.pf.fmt = {}; PG.pf.bubble = 14; PG.pf.photoPos = 'right'; PG.pf.photoH = 56; PG.pf.sel = {};
-  try{ const d = await fsDb.collection(PG_COLLECTION).doc(key).get(); if(d.exists && PG.pf.key === key){ const x = d.data(); PG.pf.fmt = x.fmt || {}; PG.pf.bubble = x.bubble || 14; PG.pf.photoPos = x.photoPos || 'right'; PG.pf.photoH = x.photoH || 56; } }catch(e){ console.error(e); }
+  PG.pf.key = key; PG.pf.fmt = {}; PG.pf.bubble = 14; PG.pf.photoPos = 'right'; PG.pf.photoMm = 45; PG.pf.sel = {};
+  try{ const d = await fsDb.collection(PG_COLLECTION).doc(key).get(); if(d.exists && PG.pf.key === key){ const x = d.data(); PG.pf.fmt = x.fmt || {}; PG.pf.bubble = x.bubble || 14; PG.pf.photoPos = x.photoPos || 'right'; PG.pf.photoMm = x.photoMm || 45; } }catch(e){ console.error(e); }
   pfRender();
 }
 function pfToggle(){ PG.pf.on = !PG.pf.on; PG.pf.sel = {}; pfRender(); }
@@ -6157,7 +6157,7 @@ function pfFmt(k, v){ pfSelKeys().forEach(t=>{ const c = (PG.pf.fmt[t] = PG.pf.f
 function pfDefBold(t){ return t === 'secHead' || t === 'cvBubbleTitle' || t === 'cvBand' || t === 'cvInfo' || t === 'cvMarks' || t === 'cvSign'; }
 function pfToggleStyle(k){ const t0 = pfSelKeys()[0], c0 = PG.pf.fmt[t0] || {}, cur = c0[k] === undefined ? (k === 'bold' ? pfDefBold(t0) : false) : !!c0[k]; pfFmt(k, !cur); }
 function pfReset(){ pfSelKeys().forEach(t=>{ delete PG.pf.fmt[t]; }); pfSaveSoon(); pfRender(); }
-function pfPhoto(k, v){ if(k === 'pos') PG.pf.photoPos = v; else PG.pf.photoH = parseInt(v, 10) || 56; pfSaveSoon(); pfRender(); }
+function pfPhoto(k, v){ if(k === 'pos') PG.pf.photoPos = v; else PG.pf.photoMm = parseInt(v, 10) || 45; pfSaveSoon(); pfRender(); }
 function pfBubble(v){ PG.pf.bubble = parseInt(v, 10) || 14; pfSaveSoon(); pfRender(); }
 function pfGroup(i){ PG.pf.sel = {}; PF_GROUPS[i][1].forEach(x=>{ PG.pf.sel[x[0]] = true; }); const ks = Object.keys(PG.pf.sel); PG.pf.T = ks[ks.length - 1]; pfRender(); }
 function pfClear(){ PG.pf.sel = {}; PG.pf.T = 'cvInfo'; pfRender(); }
@@ -6185,7 +6185,7 @@ function pfToolbarHTML(){
       ${tg(P.add,'&#65291; Multi-select',"pfAddMode()",'Turn on to add more parts with every click (for phones). On a computer hold Ctrl or Shift and click.')}
       ${many ? `<button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="pfClear()">Clear selection</button>` : ''}
       <button type="button" class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="pfReset()">Reset this</button>
-      <span style="margin-left:8px;display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;font-weight:700;">&#128247; Photo:<select style="${sel}" onchange="pfPhoto('pos',this.value)"><option value="right" ${P.photoPos==='right'?'selected':''}>Top right corner</option><option value="left" ${P.photoPos==='left'?'selected':''}>Top left corner</option><option value="none" ${P.photoPos==='none'?'selected':''}>Do not print</option></select><select style="${sel}" title="Photo height" onchange="pfPhoto('h',this.value)">${[40,48,56,64,72,80,96].map(z=>`<option value="${z}" ${P.photoH===z?'selected':''}>${z}px</option>`).join('')}</select></span>
+      <span style="margin-left:8px;display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;font-weight:700;">&#128247; Photo:<select style="${sel}" onchange="pfPhoto('pos',this.value)"><option value="right" ${P.photoPos==='right'?'selected':''}>Top right corner</option><option value="left" ${P.photoPos==='left'?'selected':''}>Top left corner</option><option value="none" ${P.photoPos==='none'?'selected':''}>Do not print</option></select><select style="${sel}" title="Photo size" onchange="pfPhoto('h',this.value)">${[[30,'Small 24 x 30 mm'],[40,'Medium 31 x 40 mm'],[45,'Passport 35 x 45 mm'],[50,'Large 39 x 50 mm'],[55,'Extra large 43 x 55 mm']].map(z=>`<option value="${z[0]}" ${P.photoMm===z[0]?'selected':''}>${z[1]}</option>`).join('')}</select></span>
       <span style="margin-left:8px;display:inline-flex;gap:6px;align-items:center;font-weight:700;">&#9711; Bubble circles:<select style="${sel}" onchange="pfBubble(this.value)">${[10,12,14,16,18,20,22,24,28].map(z=>`<option value="${z}" ${P.bubble===z?'selected':''}>${z}px</option>`).join('')}</select></span>
     </div>
     <small style="color:var(--muted);display:block;margin-top:6px;"><b>Click any part in the sample below</b> (the school band, student info, signatures, bubble sheet, a section heading, the questions or the MCQ options) to choose it, or pick it from the list. Hold <b>Ctrl / Shift</b> (or switch on <b>Multi-select</b>) to choose several. Then set font, size, colour, bold / italic / underline and alignment. It applies to every printed paper of this class, including the student-wise papers. <b>Bubble circles</b> sets how big the A B C D circles are.</small></div>`;
@@ -6213,24 +6213,22 @@ function pgCoverCompactHTML(p, st, en){
   const bx = `border:1.2px solid ${nav};border-radius:6px;`, cls = PG_CLASS_LABEL[p.cls] || p.cls, bs = Math.max(8, parseInt(PG.pf.bubble, 10) || 14);
   const line = (label, val) => `<div style="display:flex;align-items:baseline;gap:5px;margin:2px 0;font-weight:700;"><span>${label}</span><span style="flex:1;border-bottom:1px solid #000;min-height:1.1em;font-weight:600;padding:0 3px;">${esc(val||'')}</span></div>`;
   const dot = `<span style="display:inline-block;width:${bs}px;height:${bs}px;border:1.2px solid ${nav};border-radius:50%;vertical-align:middle;"></span>`;
-  const ph = Math.max(30, parseInt(PG.pf.photoH, 10) || 56), pw = Math.round(ph * 0.8), pos = PG.pf.photoPos || 'right';
-  const photo = pos === 'none' ? '' : `<div${pfH('cvPhoto')} style="flex:none;width:${pw}px;height:${ph}px;background:#fff;border:2px solid #fff;border-radius:5px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#888;font-size:10px;text-align:center;${pfC('cvPhoto')}">${st.photo ? `<img src="${st.photo}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">` : 'Photo'}</div>`;
+  const phMm = Math.max(20, parseInt(PG.pf.photoMm, 10) || 45), pwMm = Math.round(phMm * 35 / 45 * 10) / 10, pos = PG.pf.photoPos || 'right';   // passport size = 35 x 45 mm
+  const photo = pos === 'none' ? '' : `<div${pfH('cvPhoto')} style="flex:none;width:${pwMm}mm;height:${phMm}mm;background:#fff;border:1.5px solid ${nav};border-radius:4px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#888;font-size:11px;text-align:center;${pfC('cvPhoto')}">${st.photo ? `<img src="${st.photo}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">` : 'Photo<br>' + pwMm + ' x ' + phMm + ' mm'}</div>`;
   const cols = mcq <= 5 ? 1 : (mcq <= 24 ? 2 : 3), per = Math.ceil(mcq/cols);
   const table = (from, to) => `<table${pfH('cvBubble')} style="border-collapse:collapse;width:100%;font-size:10px;text-align:center;border:1px solid ${nav};${pfC('cvBubble')}"><tr style="background:${lb};font-weight:700;">${['Q','A','B','C','D'].map(h=>`<th style="border:1px solid ${nav};padding:0;line-height:1.15;">${h}</th>`).join('')}</tr>${Array.from({length:to-from+1},(_,i)=>`<tr><td style="border:1px solid ${nav};font-weight:700;height:${bs+5}px;line-height:1;">${from+i}</td>${[1,2,3,4].map(()=>`<td style="border:1px solid ${nav};line-height:1;">${dot}</td>`).join('')}</tr>`).join('')}</table>`;
   const bubbles = mcq ? `<div${pfH('cvBubbleTitle')} style="background:${nav};color:#fff;border-radius:6px;text-align:center;font-weight:700;font-size:11px;padding:1px;margin:5px 0 3px;${pfC('cvBubbleTitle')}">MCQs Answer Sheet</div>
     <div style="display:flex;gap:8px;align-items:flex-start;">${Array.from({length:cols},(_,c)=>{ const a=c*per+1, b=Math.min(mcq,(c+1)*per); return a<=b ? `<div style="flex:1;">${table(a,b)}</div>` : ''; }).join('')}</div>` : '';
-  return `<div style="font-family:'Times New Roman',serif;color:#000;">
-    <div${pfH('cvBand')} style="background:${nav};color:#fff;border-radius:8px;padding:5px 10px;display:flex;align-items:center;gap:10px;font-size:11px;${pfC('cvBand')}">
-      ${pos === 'left' ? photo : ''}<img src="${SCHOOL_LOGO}" alt="" style="width:44px;height:auto;background:#fff;border-radius:6px;padding:2px;flex:none;">
+  const band = `<div${pfH('cvBand')} style="background:${nav};color:#fff;border-radius:8px;padding:5px 10px;display:flex;align-items:center;gap:10px;font-size:11px;${pfC('cvBand')}">
+      <img src="${SCHOOL_LOGO}" alt="" style="width:44px;height:auto;background:#fff;border-radius:6px;padding:2px;flex:none;">
       <div style="flex:1;text-align:center;">
         <div style="font-family:'Playfair Display',serif;font-weight:800;font-size:1.8em;line-height:1.1;text-transform:uppercase;">${esc(PG_SCHOOL.name)}</div>
         <div style="font-weight:700;margin-top:1px;">${esc(PG_SCHOOL.place)}, ${PG_SCHOOL.phones.map(esc).join(' ')}</div>
         <div style="font-size:1.1em;font-weight:700;margin-top:2px;">Examination Paper &bull; <span style="background:#fff;color:${nav};border-radius:10px;padding:0 10px;">${esc(cls)}</span>${p.exam ? ` &bull; <span style="color:${gold};">${esc(p.exam)}</span>` : ''}${p.testNo ? ` &bull; Test # ${esc(p.testNo)}` : ''}</div>
       </div>
       ${p.code ? `<div style="flex:none;text-align:center;line-height:1.1;font-size:.9em;font-weight:700;">Paper Code<div style="background:#fff;color:${nav};border-radius:6px;font-size:2em;padding:0 12px;margin-top:1px;">${p.code}</div></div>` : ''}
-      ${pos === 'right' ? photo : ''}
-    </div>
-    <div style="${bx}margin-top:5px;display:flex;">
+    </div>`;
+  const info = `<div style="${bx}margin-top:5px;display:flex;">
       <div${pfH('cvInfo')} style="flex:1;padding:3px 9px;border-right:1.2px solid ${nav};font-size:11.5px;${pfC('cvInfo')}">
         ${line('Student Name:', st.name)}
         <div style="display:flex;gap:10px;"><div style="flex:1;">${line('Class:', cls)}</div><div style="flex:1;">${line('Roll No:', en.rollNo)}</div></div>
@@ -6240,12 +6238,14 @@ function pgCoverCompactHTML(p, st, en){
         <div style="display:flex;align-items:center;justify-content:space-between;margin:2px 0;"><span>Total Marks:</span><span style="${bx}min-width:46px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-size:1.2em;">${pgPaperTotal(p)}</span></div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin:5px 0 2px;"><span>Obtained:</span><span style="${bx}min-width:46px;height:22px;display:inline-block;"></span></div>
       </div>
-    </div>
-    <div${pfH('cvSign')} style="${bx}margin-top:5px;display:flex;font-weight:700;font-size:11px;${pfC('cvSign')}">
+    </div>`;
+  const sign = `<div${pfH('cvSign')} style="${bx}margin-top:5px;display:flex;font-weight:700;font-size:11px;${pfC('cvSign')}">
       <div style="flex:1;padding:3px 8px;border-right:1.2px solid ${nav};height:32px;">Teacher&rsquo;s Signature:</div>
       <div style="flex:1;padding:3px 8px;border-right:1.2px solid ${nav};">Principal&rsquo;s Signature:</div>
       <div style="width:20%;padding:3px 8px;text-align:center;">Stamp</div>
-    </div>
+    </div>`;
+  return `<div style="font-family:'Times New Roman',serif;color:#000;">
+    <div style="display:flex;gap:8px;align-items:flex-start;">${pos === 'left' ? photo : ''}<div style="flex:1;min-width:0;">${band}${info}${sign}</div>${pos === 'right' ? photo : ''}</div>
     ${bubbles}
   </div>`;
 }
