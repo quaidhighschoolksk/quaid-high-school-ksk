@@ -5112,7 +5112,7 @@ function renderPaperGenerator(){
     return;
   }
   const subs = PG.cls ? (DB.classSubjects[PG.cls] || []) : [];
-  const tabs = [['auto','Generate Test'],['add','Add Questions'],['syllabus','Syllabus'],['manual','Manual Paper'],['bank','Question Bank'],['import','Import PDF'],['check','Check Sheets (AI)'],['saved','Saved']];
+  const tabs = [['auto','Generate Test'],['dues','Pending Dues'],['add','Add Questions'],['syllabus','Syllabus'],['manual','Manual Paper'],['bank','Question Bank'],['import','Import PDF'],['check','Check Sheets (AI)'],['saved','Saved']];
   box.innerHTML = `
     <h3>Paper Generator <span style="font-size:11px;background:var(--navy-900);color:#fff;padding:2px 8px;border-radius:10px;vertical-align:middle;">ADMIN ONLY</span></h3>
     <p class="note-inline" style="margin:-6px 0 14px;">Build a question bank (exercise + conceptual past-paper questions), then make a paper manually or automatically. Only this admin account can see or use any of this.</p>
@@ -5552,10 +5552,89 @@ function pgSbPrint(which){
   if(!pages.length){ alert('Write the syllabus of at least one book first.'); return; }
   printHTML(pages.map((p,i)=>i<pages.length-1 ? p.replace('<div class="pg-stu-sheet" style="', '<div class="pg-stu-sheet" style="break-after:page;page-break-after:always;') : p).join(''), printRotate);
 }
+/* ---------------- PENDING DUES TAB: students with dues, details, and printing their papers (error, admin can skip) ---------------- */
+PG.dues = { err:null, open:{}, filter:'owing' };
+function pgDuesRoster(){
+  return DB.enrollments.filter(e=>e.session === PG.stu.session && e.className === PG.cls)
+    .sort((a,b)=>String(a.rollNo).localeCompare(String(b.rollNo), undefined, { numeric:true }))
+    .map(e=>({ e, st:DB.students.find(x=>x.id === e.studentId) })).filter(x=>x.st);
+}
+function pgDuesItems(sid){ return (DB.feeRecords || []).filter(r=>r.studentId === sid && ((+r.amount || 0) - feePaid(r)) > 0.5); }
+function pgDuesParts(sid){ const tot = pgDuesOf(sid), cur = Math.max(0, Math.round(feeSum(feeRows(sid, PG.stu.session)).pending || 0)); return { tot, cur, earlier:Math.max(0, tot - cur) }; }
+function pgDuesDetailHTML(sid){
+  const it = pgDuesItems(sid); if(!it.length) return '<div class="note-inline">No pending items.</div>';
+  return `<table style="margin:4px 0;"><tr><th>Session</th><th>Item</th><th>Amount</th><th>Paid</th><th>Pending</th></tr>${it.map(r=>`<tr><td class="mono">${esc(r.session||'-')}</td><td>${esc(r.type||'')}${r.title ? ' &mdash; ' + esc(r.title) : ''}</td><td class="mono">${rs(r.amount)}</td><td class="mono">${rs(feePaid(r))}</td><td class="mono" style="color:#b00020;font-weight:700;">${rs((+r.amount||0) - feePaid(r))}</td></tr>`).join('')}</table>`;
+}
+function pgDuesTabHTML(){
+  if(!PG.cls) return '<div class="empty">Select a Class above first.</div>';
+  const S = PG.stu, D = PG.dues, p = PG.paper, r = pgDuesRoster(), loaded = !!DB._feeLoaded;
+  const owingAll = loaded ? r.filter(x=>pgDuesOf(x.st.id) > 0) : [], shown = D.filter === 'all' ? r : owingAll, total = owingAll.reduce((a,x)=>a + pgDuesOf(x.st.id), 0);
+  const picked = r.filter(x=>S.sel[x.st.id]), pickedOwing = loaded ? picked.filter(x=>pgDuesOf(x.st.id) > 0) : [];
+  const btn = (label, fn, cls) => `<button type="button" class="${cls || 'tag-btn'}" onclick="${fn}">${label}</button>`;
+  const err = D.err ? `<div id="pgDuesErr" class="msg-err" style="border:2px solid #b00020;border-radius:8px;padding:12px 14px;margin:0 0 14px;">
+      <b style="font-size:15px;">ERROR &mdash; the papers cannot be printed.</b>
+      <p style="margin:6px 0;">${pickedOwing.length} of the ${picked.length} selected student${picked.length>1?'s':''} ${pickedOwing.length>1?'have':'has'} pending dues. A paper is printed only after the dues are cleared:</p>
+      <div style="overflow-x:auto;"><table style="background:#fff;"><tr><th>Roll</th><th>Name</th><th>This session</th><th>Earlier</th><th>Total pending</th></tr>${pickedOwing.map(x=>{ const d = pgDuesParts(x.st.id); return `<tr><td class="mono">${esc(x.e.rollNo)}</td><td>${esc(x.st.name)}</td><td class="mono">${rs(d.cur)}</td><td class="mono">${rs(d.earlier)}</td><td class="mono" style="color:#b00020;font-weight:700;">${rs(d.tot)}</td></tr>`; }).join('')}</table></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center;">
+        ${btn('Untick the students with dues', 'pgDuesUntick()')}
+        ${isAdmin ? btn('&#9888; Skip the dues check and print anyway (admin)', 'pgDuesSkipPrint()', 'btn-gold') : '<small style="color:#b00020;">Only the admin can skip this check.</small>'}
+        ${btn('Cancel', 'PG.dues.err=null;pgRenderBody()', 'tag-btn ghost')}</div></div>` : '';
+  const printRow = p ? (p.cls !== PG.cls ? `<div class="msg-err">The generated paper is for Class ${esc(p.cls)}. Select that class above to print its papers.</div>` :
+      `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">${pgHasBoth(p) ? btn('Print Objective papers', "pgDuesPrint('obj')", 'btn-gold') + btn('Print Subjective papers', "pgDuesPrint('sub')", 'btn-gold') + btn('Print both together', "pgDuesPrint('')", 'tag-btn ghost') : btn('Print paper for the selected students', "pgDuesPrint('')", 'btn-gold')}<span style="font-size:13px;">Paper: <b>${esc(p.subject)}</b>${p.exam ? ' &mdash; ' + esc(p.exam) : ''}</span></div>`)
+    : '<div class="note-inline">No paper has been generated yet. Make a test in <b>Generate Test</b> first, then come back here to print the papers of the students you tick.</div>';
+  return `${err}
+    <p class="note-inline" style="margin:0 0 10px;">Students with pending dues (fees), class by class. If you try to print the paper of a student who still owes dues you get an error with the details. The <b>admin</b> can skip the check and print anyway.</p>
+    <div class="row-2"><div class="field"><label>Class</label><input value="${esc(PG.cls)}" disabled></div><div class="field"><label>Session of the students</label><input value="${esc(S.session)}" onchange="PG.stu.session=this.value.trim();PG.stu.sel={};pgRenderBody()"></div></div>
+    <div style="border:2px solid #e8a900;border-radius:8px;background:#fff8e1;padding:10px 14px;margin:10px 0;">
+      <h4 style="margin:0 0 4px;font-size:15px;">&#128176; Pending dues &mdash; Class ${esc(PG.cls)}</h4>
+      <div>${PG._duesErr ? `<span style="color:#b00020;font-weight:600;">The fee records could not be loaded (${esc(PG._duesErr)}).</span>` : !loaded ? '<span style="color:var(--muted);">Checking the fee records&hellip;</span>' : !r.length ? `No students are enrolled in Class ${esc(PG.cls)} for the session ${esc(S.session)}. Change the session above.` : `<b>${owingAll.length}</b> of <b>${r.length}</b> students have pending dues &mdash; total <b style="color:#b00020;">${rs(total)}</b>.`}</div></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px;">
+      ${btn('Only students with dues', "PG.dues.filter='owing';pgRenderBody()", D.filter==='owing' ? 'tag-btn' : 'tag-btn ghost')}${btn('All students', "PG.dues.filter='all';pgRenderBody()", D.filter==='all' ? 'tag-btn' : 'tag-btn ghost')}
+      <span style="width:8px;"></span>
+      ${btn('Tick all shown', "pgDuesSel('shown')", 'tag-btn ghost')}${btn('Tick students with dues', "pgDuesSel('owing')", 'tag-btn ghost')}${btn('Tick students with clear dues', "pgDuesSel('clear')", 'tag-btn ghost')}${btn('Untick all', "pgDuesSel('none')", 'tag-btn ghost')}</div>
+    ${shown.length ? `<div style="overflow-x:auto;"><table><tr><th></th><th>Roll</th><th>Name</th><th>This session</th><th>Earlier</th><th>Total pending</th><th></th></tr>
+      ${shown.map(x=>{ const sid = x.st.id, d = pgDuesParts(sid), open = D.open[sid];
+        return `<tr><td><input type="checkbox" style="width:auto;" ${S.sel[sid]?'checked':''} onchange="PG.stu.sel['${sid}']=this.checked;pgDuesCount()"></td><td class="mono">${esc(x.e.rollNo)}</td><td>${esc(x.st.name)}</td><td class="mono">${rs(d.cur)}</td><td class="mono">${rs(d.earlier)}</td><td class="mono" style="${d.tot>0?'color:#b00020;font-weight:700;':'color:#1a7f37;'}">${d.tot>0 ? rs(d.tot) : '&#10003; Clear'}</td><td>${d.tot>0 ? `<button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="PG.dues.open['${sid}']=!PG.dues.open['${sid}'];pgRenderBody()">${open?'Hide':'Details'}</button>` : ''}</td></tr>${open ? `<tr><td></td><td colspan="6" style="background:#fafafa;">${pgDuesDetailHTML(sid)}</td></tr>` : ''}`; }).join('')}</table></div>` : `<div class="empty">${loaded && r.length ? 'No student has pending dues.' : ''}</div>`}
+    <p style="margin:12px 0 8px;font-weight:600;">Ticked students: <span id="pgDuesSelCnt">${picked.length}</span></p>
+    ${printRow}`;
+}
+function pgDuesCount(){ const el = document.getElementById('pgDuesSelCnt'); if(el) el.textContent = pgDuesRoster().filter(x=>PG.stu.sel[x.st.id]).length; }
+function pgDuesSel(kind){
+  const r = pgDuesRoster(), loaded = !!DB._feeLoaded; PG.stu.sel = {};
+  r.forEach(x=>{ const owes = loaded && pgDuesOf(x.st.id) > 0;
+    if(kind === 'owing' && owes) PG.stu.sel[x.st.id] = true;
+    else if(kind === 'clear' && loaded && !owes) PG.stu.sel[x.st.id] = true;
+    else if(kind === 'shown' && (PG.dues.filter === 'all' || owes)) PG.stu.sel[x.st.id] = true; });
+  PG.dues.err = null; pgRenderBody();
+}
+function pgDuesUntick(){ pgDuesRoster().forEach(x=>{ if(pgDuesOf(x.st.id) > 0) delete PG.stu.sel[x.st.id]; }); PG.dues.err = null; pgRenderBody(); }
+async function pgDuesPrint(part){
+  if(!PG.paper){ alert('Make a test in Generate Test first.'); return; }
+  if(PG.paper.cls !== PG.cls){ alert('The generated paper is for Class ' + PG.paper.cls + '. Select that class above.'); return; }
+  const picked = pgDuesRoster().filter(x=>PG.stu.sel[x.st.id]);
+  if(!picked.length){ alert('Tick at least one student first.'); return; }
+  try{ await feeLoad(); }catch(e){ console.error(e); alert('ERROR: the fee records could not be loaded, so the pending dues cannot be checked. Please try again.'); return; }
+  if(picked.some(x=>pgDuesOf(x.st.id) > 0)){ PG.dues.err = { part:part || '' }; pgRenderBody(); const e = document.getElementById('pgDuesErr'); if(e) e.scrollIntoView({ behavior:'smooth', block:'center' }); return; }
+  PG.dues.err = null; pgRenderBody();
+  await pgPrintStudents(part || undefined);
+}
+async function pgDuesSkipPrint(){
+  if(!isAdmin){ alert('Only the admin can skip the pending dues check.'); return; }
+  if(!confirm('Skip the pending dues check?\n\nThe papers will be printed even for the students who still have pending dues. Only the admin should do this.')) return;
+  const part = PG.dues.err ? PG.dues.err.part : '', prev = PG.stu.skipDues;
+  PG.stu.skipDues = true;
+  try{ await pgPrintStudents(part || undefined); } finally { PG.stu.skipDues = prev; }
+  PG.dues.err = null; pgRenderBody();
+}
 function pgRenderBody(){
   const b = document.getElementById('pgBody');
   if(!b) return;
   if(PG.tab==='saved'){ b.innerHTML = pgSavedHTML(); return; }
+  if(PG.tab==='dues'){
+    try{ b.innerHTML = pgDuesTabHTML(); }catch(e){ console.error(e); b.innerHTML = '<div class="msg-err">The pending dues page could not be shown: ' + esc(e.message || e) + '</div>'; }
+    pgDuesEnsure();
+    return;
+  }
   if(PG.tab==='syllabus'){
     try{ b.innerHTML = pgSbHTML(); }catch(e){ console.error(e); b.innerHTML = '<div class="msg-err">The syllabus page could not be shown: ' + esc(e.message || e) + '</div>'; }
     if(PG.cls && (!PG.syb.doc || PG.syb.key!==pgSbKey())){ pgSbLoad(); try{ b.innerHTML = pgSbHTML(); }catch(e){ console.error(e); } }
@@ -6044,20 +6123,20 @@ function pgCoverHTML(p, st, en){
 }
 /* ---------------- PAPER FORMAT: cover (above the MCQs) and paper body, editable like the syllabus ---------------- */
 const PF_GROUPS = [
-  ['Cover (above the questions)', [['cvBand','School name band (name, address, test no.)'],['cvInfo','Student info (name, class, roll no., subject, date)'],['cvMarks','Total / Obtained marks box'],['cvSign','Signatures row'],['cvBubbleTitle','"MCQs Answer Sheet" bar'],['cvBubble','Bubble sheet table (Q, A B C D)']]],
+  ['Cover (above the questions)', [['cvBand','School name band (name, address, test no.)'],['cvPhoto','Student photo (top corner)'],['cvInfo','Student info (name, class, roll no., subject, date)'],['cvMarks','Total / Obtained marks box'],['cvSign','Signatures row'],['cvBubbleTitle','"MCQs Answer Sheet" bar'],['cvBubble','Bubble sheet table (Q, A B C D)']]],
   ['Paper (below the cover)', [['body','Whole paper (base style)'],['secHead','Section heading (Q.1 \u2014 ...)'],['secInstr','Instruction line'],['sec:MCQ','MCQs'],['mcqOpt','MCQ options (a) (b) (c) (d)'],['sec:Short','Short questions'],['sec:Long','Long questions'],['sec:Fill','Fill in the blanks'],['sec:TF','True / False'],['sec:Match','Match the columns']]]
 ];
-PG.pf = { fmt:{}, bubble:14, on:false, sel:{}, T:'cvInfo', add:false, key:'', timer:null };
+PG.pf = { fmt:{}, bubble:14, photoPos:'right', photoH:56, on:false, sel:{}, T:'cvInfo', add:false, key:'', timer:null };
 let PF_HOOKS = false;
 function pfSelKeys(){ const ks = Object.keys(PG.pf.sel || {}); return ks.length ? ks : [PG.pf.T]; }
 function pfC(t){ return dsfCssOnly(PG.pf.fmt[t]) + ((PF_HOOKS && pfSelKeys().indexOf(t) >= 0) ? 'outline:2px solid #2a6df4;outline-offset:1px;' : ''); }
 function pfH(t){ return PF_HOOKS ? ` data-pf="${t}" onmousedown="pfPick('${t}',event)"` : ''; }
-function pfSaveSoon(){ clearTimeout(PG.pf.timer); PG.pf.timer = setTimeout(async ()=>{ if(!pgOK() || !PG.pf.key) return; try{ await fsDb.collection(PG_COLLECTION).doc(PG.pf.key).set({ fmt:PG.pf.fmt, bubble:PG.pf.bubble, cls:PG.cls }); }catch(e){ console.error(e); } }, 600); }
+function pfSaveSoon(){ clearTimeout(PG.pf.timer); PG.pf.timer = setTimeout(async ()=>{ if(!pgOK() || !PG.pf.key) return; try{ await fsDb.collection(PG_COLLECTION).doc(PG.pf.key).set({ fmt:PG.pf.fmt, bubble:PG.pf.bubble, photoPos:PG.pf.photoPos, photoH:PG.pf.photoH, cls:PG.cls }); }catch(e){ console.error(e); } }, 600); }
 async function pfEnsure(){
   if(!PG.cls || !pgOK()) return;
   const key = 'paperfmt__' + PG.cls; if(PG.pf.key === key) return;
-  PG.pf.key = key; PG.pf.fmt = {}; PG.pf.bubble = 14; PG.pf.sel = {};
-  try{ const d = await fsDb.collection(PG_COLLECTION).doc(key).get(); if(d.exists && PG.pf.key === key){ const x = d.data(); PG.pf.fmt = x.fmt || {}; PG.pf.bubble = x.bubble || 14; } }catch(e){ console.error(e); }
+  PG.pf.key = key; PG.pf.fmt = {}; PG.pf.bubble = 14; PG.pf.photoPos = 'right'; PG.pf.photoH = 56; PG.pf.sel = {};
+  try{ const d = await fsDb.collection(PG_COLLECTION).doc(key).get(); if(d.exists && PG.pf.key === key){ const x = d.data(); PG.pf.fmt = x.fmt || {}; PG.pf.bubble = x.bubble || 14; PG.pf.photoPos = x.photoPos || 'right'; PG.pf.photoH = x.photoH || 56; } }catch(e){ console.error(e); }
   pfRender();
 }
 function pfToggle(){ PG.pf.on = !PG.pf.on; PG.pf.sel = {}; pfRender(); }
@@ -6078,6 +6157,7 @@ function pfFmt(k, v){ pfSelKeys().forEach(t=>{ const c = (PG.pf.fmt[t] = PG.pf.f
 function pfDefBold(t){ return t === 'secHead' || t === 'cvBubbleTitle' || t === 'cvBand' || t === 'cvInfo' || t === 'cvMarks' || t === 'cvSign'; }
 function pfToggleStyle(k){ const t0 = pfSelKeys()[0], c0 = PG.pf.fmt[t0] || {}, cur = c0[k] === undefined ? (k === 'bold' ? pfDefBold(t0) : false) : !!c0[k]; pfFmt(k, !cur); }
 function pfReset(){ pfSelKeys().forEach(t=>{ delete PG.pf.fmt[t]; }); pfSaveSoon(); pfRender(); }
+function pfPhoto(k, v){ if(k === 'pos') PG.pf.photoPos = v; else PG.pf.photoH = parseInt(v, 10) || 56; pfSaveSoon(); pfRender(); }
 function pfBubble(v){ PG.pf.bubble = parseInt(v, 10) || 14; pfSaveSoon(); pfRender(); }
 function pfGroup(i){ PG.pf.sel = {}; PF_GROUPS[i][1].forEach(x=>{ PG.pf.sel[x[0]] = true; }); const ks = Object.keys(PG.pf.sel); PG.pf.T = ks[ks.length - 1]; pfRender(); }
 function pfClear(){ PG.pf.sel = {}; PG.pf.T = 'cvInfo'; pfRender(); }
@@ -6105,6 +6185,7 @@ function pfToolbarHTML(){
       ${tg(P.add,'&#65291; Multi-select',"pfAddMode()",'Turn on to add more parts with every click (for phones). On a computer hold Ctrl or Shift and click.')}
       ${many ? `<button type="button" class="tag-btn ghost" style="padding:3px 9px;font-size:12px;" onclick="pfClear()">Clear selection</button>` : ''}
       <button type="button" class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="pfReset()">Reset this</button>
+      <span style="margin-left:8px;display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;font-weight:700;">&#128247; Photo:<select style="${sel}" onchange="pfPhoto('pos',this.value)"><option value="right" ${P.photoPos==='right'?'selected':''}>Top right corner</option><option value="left" ${P.photoPos==='left'?'selected':''}>Top left corner</option><option value="none" ${P.photoPos==='none'?'selected':''}>Do not print</option></select><select style="${sel}" title="Photo height" onchange="pfPhoto('h',this.value)">${[40,48,56,64,72,80,96].map(z=>`<option value="${z}" ${P.photoH===z?'selected':''}>${z}px</option>`).join('')}</select></span>
       <span style="margin-left:8px;display:inline-flex;gap:6px;align-items:center;font-weight:700;">&#9711; Bubble circles:<select style="${sel}" onchange="pfBubble(this.value)">${[10,12,14,16,18,20,22,24,28].map(z=>`<option value="${z}" ${P.bubble===z?'selected':''}>${z}px</option>`).join('')}</select></span>
     </div>
     <small style="color:var(--muted);display:block;margin-top:6px;"><b>Click any part in the sample below</b> (the school band, student info, signatures, bubble sheet, a section heading, the questions or the MCQ options) to choose it, or pick it from the list. Hold <b>Ctrl / Shift</b> (or switch on <b>Multi-select</b>) to choose several. Then set font, size, colour, bold / italic / underline and alignment. It applies to every printed paper of this class, including the student-wise papers. <b>Bubble circles</b> sets how big the A B C D circles are.</small></div>`;
@@ -6132,19 +6213,22 @@ function pgCoverCompactHTML(p, st, en){
   const bx = `border:1.2px solid ${nav};border-radius:6px;`, cls = PG_CLASS_LABEL[p.cls] || p.cls, bs = Math.max(8, parseInt(PG.pf.bubble, 10) || 14);
   const line = (label, val) => `<div style="display:flex;align-items:baseline;gap:5px;margin:2px 0;font-weight:700;"><span>${label}</span><span style="flex:1;border-bottom:1px solid #000;min-height:1.1em;font-weight:600;padding:0 3px;">${esc(val||'')}</span></div>`;
   const dot = `<span style="display:inline-block;width:${bs}px;height:${bs}px;border:1.2px solid ${nav};border-radius:50%;vertical-align:middle;"></span>`;
+  const ph = Math.max(30, parseInt(PG.pf.photoH, 10) || 56), pw = Math.round(ph * 0.8), pos = PG.pf.photoPos || 'right';
+  const photo = pos === 'none' ? '' : `<div${pfH('cvPhoto')} style="flex:none;width:${pw}px;height:${ph}px;background:#fff;border:2px solid #fff;border-radius:5px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#888;font-size:10px;text-align:center;${pfC('cvPhoto')}">${st.photo ? `<img src="${st.photo}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">` : 'Photo'}</div>`;
   const cols = mcq <= 5 ? 1 : (mcq <= 24 ? 2 : 3), per = Math.ceil(mcq/cols);
   const table = (from, to) => `<table${pfH('cvBubble')} style="border-collapse:collapse;width:100%;font-size:10px;text-align:center;border:1px solid ${nav};${pfC('cvBubble')}"><tr style="background:${lb};font-weight:700;">${['Q','A','B','C','D'].map(h=>`<th style="border:1px solid ${nav};padding:0;line-height:1.15;">${h}</th>`).join('')}</tr>${Array.from({length:to-from+1},(_,i)=>`<tr><td style="border:1px solid ${nav};font-weight:700;height:${bs+5}px;line-height:1;">${from+i}</td>${[1,2,3,4].map(()=>`<td style="border:1px solid ${nav};line-height:1;">${dot}</td>`).join('')}</tr>`).join('')}</table>`;
   const bubbles = mcq ? `<div${pfH('cvBubbleTitle')} style="background:${nav};color:#fff;border-radius:6px;text-align:center;font-weight:700;font-size:11px;padding:1px;margin:5px 0 3px;${pfC('cvBubbleTitle')}">MCQs Answer Sheet</div>
     <div style="display:flex;gap:8px;align-items:flex-start;">${Array.from({length:cols},(_,c)=>{ const a=c*per+1, b=Math.min(mcq,(c+1)*per); return a<=b ? `<div style="flex:1;">${table(a,b)}</div>` : ''; }).join('')}</div>` : '';
   return `<div style="font-family:'Times New Roman',serif;color:#000;">
     <div${pfH('cvBand')} style="background:${nav};color:#fff;border-radius:8px;padding:5px 10px;display:flex;align-items:center;gap:10px;font-size:11px;${pfC('cvBand')}">
-      <img src="${SCHOOL_LOGO}" alt="" style="width:44px;height:auto;background:#fff;border-radius:6px;padding:2px;flex:none;">
+      ${pos === 'left' ? photo : ''}<img src="${SCHOOL_LOGO}" alt="" style="width:44px;height:auto;background:#fff;border-radius:6px;padding:2px;flex:none;">
       <div style="flex:1;text-align:center;">
         <div style="font-family:'Playfair Display',serif;font-weight:800;font-size:1.8em;line-height:1.1;text-transform:uppercase;">${esc(PG_SCHOOL.name)}</div>
         <div style="font-weight:700;margin-top:1px;">${esc(PG_SCHOOL.place)}, ${PG_SCHOOL.phones.map(esc).join(' ')}</div>
         <div style="font-size:1.1em;font-weight:700;margin-top:2px;">Examination Paper &bull; <span style="background:#fff;color:${nav};border-radius:10px;padding:0 10px;">${esc(cls)}</span>${p.exam ? ` &bull; <span style="color:${gold};">${esc(p.exam)}</span>` : ''}${p.testNo ? ` &bull; Test # ${esc(p.testNo)}` : ''}</div>
       </div>
       ${p.code ? `<div style="flex:none;text-align:center;line-height:1.1;font-size:.9em;font-weight:700;">Paper Code<div style="background:#fff;color:${nav};border-radius:6px;font-size:2em;padding:0 12px;margin-top:1px;">${p.code}</div></div>` : ''}
+      ${pos === 'right' ? photo : ''}
     </div>
     <div style="${bx}margin-top:5px;display:flex;">
       <div${pfH('cvInfo')} style="flex:1;padding:3px 9px;border-right:1.2px solid ${nav};font-size:11.5px;${pfC('cvInfo')}">
@@ -6172,7 +6256,8 @@ function pgStuRoster(p){
 }
 /* ---------------- PENDING DUES: papers are printed only for students whose dues are clear (the admin can skip) ---------------- */
 function pgDuesOf(sid){ return Math.max(0, Math.round(feeSum((DB.feeRecords || []).filter(r=>r.studentId === sid)).pending || 0)); }
-function pgDuesEnsure(){ if(DB._feeLoaded || PG._duesLoading) return; PG._duesLoading = true; feeLoad().then(()=>{ PG._duesLoading = false; PG._duesErr = ''; if(PG.paper) pgRenderPaper(); }).catch(e=>{ PG._duesLoading = false; PG._duesErr = (e && e.message) || String(e); console.error(e); if(PG.paper) pgRenderPaper(); }); }
+function pgDuesEnsure(){ if(DB._feeLoaded || PG._duesLoading) return; PG._duesLoading = true; feeLoad().then(()=>{ PG._duesLoading = false; PG._duesErr = ''; pgDuesRerender(); }).catch(e=>{ PG._duesLoading = false; PG._duesErr = (e && e.message) || String(e); console.error(e); pgDuesRerender(); }); }
+function pgDuesRerender(){ if(PG.tab === 'dues') pgRenderBody(); else if(PG.paper) pgRenderPaper(); }
 function pgDuesSummaryHTML(r){
   if(PG._duesErr) return `<div class="msg-err" style="margin:4px 0;">The fee records could not be loaded (${esc(PG._duesErr)}), so the dues cannot be checked yet.</div>`;
   if(!DB._feeLoaded) return '<span style="color:var(--muted);">Checking the fee records&hellip;</span>';
