@@ -5112,7 +5112,7 @@ function renderPaperGenerator(){
     return;
   }
   const subs = PG.cls ? (DB.classSubjects[PG.cls] || []) : [];
-  const tabs = [['auto','Generate Test'],['dues','Pending Dues'],['add','Add Questions'],['syllabus','Syllabus'],['manual','Manual Paper'],['bank','Question Bank'],['import','Import PDF'],['check','Check Sheets (AI)'],['saved','Saved']];
+  const tabs = [['auto','Generate Test'],['find','Find Test'],['dues','Pending Dues'],['add','Add Questions'],['syllabus','Syllabus'],['manual','Manual Paper'],['bank','Question Bank'],['import','Import PDF'],['check','Check Sheets (AI)'],['saved','Saved']];
   box.innerHTML = `
     <h3>Paper Generator <span style="font-size:11px;background:var(--navy-900);color:#fff;padding:2px 8px;border-radius:10px;vertical-align:middle;">ADMIN ONLY</span></h3>
     <p class="note-inline" style="margin:-6px 0 14px;">Build a question bank (exercise + conceptual past-paper questions), then make a paper manually or automatically. Only this admin account can see or use any of this.</p>
@@ -5626,10 +5626,66 @@ async function pgDuesSkipPrint(){
   try{ await pgPrintStudents(part || undefined); } finally { PG.stu.skipDues = prev; }
   PG.dues.err = null; pgRenderBody();
 }
+/* ---------------- FIND A TEST BY ITS CODE (Test #) ---------------- */
+let pgArchTimer = null;
+function pgArchiveSoon(){ clearTimeout(pgArchTimer); pgArchTimer = setTimeout(pgArchive, 1500); }
+async function pgArchive(){
+  const p = PG.paper; if(!p || !pgOK()) return;
+  pgEnsureTestNo();
+  try{
+    for(let i = 0; i < 5; i++){
+      const ref = fsDb.collection(PG_COLLECTION).doc('test__' + p.testNo), d = await ref.get();
+      if(d.exists && d.data().paper && d.data().paper.id !== p.id){ p.testNo = pgNewTestNo(); continue; }     // that code already belongs to another test
+      await ref.set({ kind:'test', testNo:p.testNo, cls:p.cls, subject:p.subject, exam:p.exam || '', savedAt:new Date().toISOString(), paper:JSON.parse(JSON.stringify(p)) });
+      return;
+    }
+  }catch(e){ console.error(e); }
+}
+PG.find = { code:'', msg:'' };
+function pgTestCodeOf(raw){ const m = String(raw || '').match(/\d{3,}/); return m ? m[0] : ''; }
+function pgFindHTML(){
+  if(!PG.cls) return '<div class="empty">Select a Class above first.</div>';
+  return `<p class="note-inline" style="margin:0 0 10px;">Every test has a code printed on the paper (like <b>Test # 689472</b>). Choose the <b>class</b> above, type the code here and the same paper opens again &mdash; you can print it, print the students&rsquo; papers, or change it.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:10px;">
+      <div class="field" style="margin:0;"><label>Class</label><input value="${esc(PG.cls)}" disabled style="width:120px;"></div>
+      <div class="field" style="margin:0;"><label>Test # (code on the paper)</label><input id="pgFindCode" value="${esc(PG.find.code)}" placeholder="e.g. 689472 or Test#689472" style="width:240px;" oninput="PG.find.code=this.value" onkeydown="if(event.key==='Enter')pgFindTest()"></div>
+      <button type="button" class="btn-gold" onclick="pgFindTest()">&#128269; Find the paper</button></div>
+    <div id="pgFindMsg">${PG.find.msg}</div>`;
+}
+async function pgFindTest(){
+  const code = pgTestCodeOf(PG.find.code);
+  if(!pgOK()) return;
+  if(!code){ PG.find.msg = '<div class="msg-err">Type the test code first, for example 689472.</div>'; pgRenderBody(); return; }
+  PG.find.msg = '<div class="note-inline">Looking for Test # ' + esc(code) + '&hellip;</div>'; pgRenderBody();
+  let paper = null, why = '';
+  try{
+    if(!PG.saved || !PG.saved.length) await pgLoadSaved();
+    const sv = (PG.saved || []).map(x=>x.paper).filter(p=>p && String(p.testNo) === code);
+    paper = sv.find(p=>p.cls === PG.cls) || sv[0] || null;
+    if(!paper){ const d = await fsDb.collection(PG_COLLECTION).doc('test__' + code).get(); if(d.exists) paper = d.data().paper || null; }
+  }catch(e){ console.error(e); why = e.message || 'could not read the records'; }
+  if(!paper){
+    PG.find.msg = why ? '<div class="msg-err">Could not search (' + esc(why) + ').</div>' : '<div class="msg-err">No test with the code <b>' + esc(code) + '</b> was found. Tests are remembered from the day this feature was added; an older test that was never saved cannot be found. Check the number printed on the paper.</div>';
+    pgRenderBody(); return;
+  }
+  if(paper.cls !== PG.cls){
+    PG.find.msg = `<div class="msg-err">Test # ${esc(code)} belongs to <b>Class ${esc(paper.cls)}</b> (${esc(paper.subject)}), but Class ${esc(PG.cls)} is selected. Select Class ${esc(paper.cls)} above and press Find again.</div>`;
+    pgRenderBody(); return;
+  }
+  PG.find.msg = '<div class="msg-ok">Test # ' + esc(code) + ' found &mdash; ' + esc(paper.subject) + (paper.exam ? ' &mdash; ' + esc(paper.exam) : '') + '. The paper is open below.</div>';
+  PG.cls = paper.cls; PG.subject = paper.subject;
+  await pgLoadBank();
+  PG.paper = JSON.parse(JSON.stringify(paper)); PG.paper.testNo = code;
+  PG.tab = 'manual';
+  pgSet(PG.find.msg);
+  renderPaperGenerator();
+  setTimeout(()=>{ const w = document.getElementById('pgPaperWrap'); if(w) w.scrollIntoView({ behavior:'smooth' }); }, 50);
+}
 function pgRenderBody(){
   const b = document.getElementById('pgBody');
   if(!b) return;
   if(PG.tab==='saved'){ b.innerHTML = pgSavedHTML(); return; }
+  if(PG.tab==='find'){ b.innerHTML = pgFindHTML(); const i = document.getElementById('pgFindCode'); if(i && !PG.find.code) i.focus(); return; }
   if(PG.tab==='dues'){
     try{ b.innerHTML = pgDuesTabHTML(); }catch(e){ console.error(e); b.innerHTML = '<div class="msg-err">The pending dues page could not be shown: ' + esc(e.message || e) + '</div>'; }
     pgDuesEnsure();
@@ -5972,13 +6028,14 @@ function pgRenderPaper(){
   if(!w) return;
   const p = PG.paper;
   if(!p){ w.innerHTML=''; return; }
-  pfEnsure(); pgDuesEnsure();
+  pfEnsure(); pgDuesEnsure(); pgEnsureTestNo(); pgArchiveSoon();
   const inPaper = new Set(PG_TYPES.flatMap(t=>(p.sections[t]||[]).map(q=>q.id)));
   let n = 0, lastPart = '';
   const both = pgHasBoth(p);
   w.innerHTML = `
     <hr style="margin:22px 0;border:none;border-top:2px solid var(--line);">
     <h3 style="font-size:15px;">Paper &mdash; ${esc(p.cls)} / ${esc(p.subject)} &nbsp;<small style="color:var(--muted);">Total marks: ${pgPaperTotal(p)}</small></h3>
+    <p class="note-inline" style="margin:0 0 10px;"><b>Test # ${esc(p.testNo || '')}</b> &mdash; this code is printed on the paper. Type it in the <b>Find Test</b> tab (with the class) to bring this paper back any time.</p>
     <div class="row-2">
       <div class="field"><label>Exam name</label><input value="${esc(p.exam)}" placeholder="e.g. First Term Examination 2026" oninput="PG.paper.exam=this.value"></div>
       <div class="field"><label>Date</label><input type="date" value="${esc(p.date)}" oninput="PG.paper.date=this.value"></div>
