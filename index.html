@@ -2568,7 +2568,7 @@ function renderAdminPanel(){
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px;">
         <div class="field" style="margin:0;"><label>Session / Year</label><input id="qrSession" placeholder="e.g. 2026" oninput="qrRender()"></div>
         <div class="field" style="margin:0;"><label>Class</label><select id="qrClass" onchange="qrRender()">${classOptionsHTML()}</select></div>
-        <div class="field" style="margin:0;"><label>Term</label><select id="qrTerm" onchange="qrRender()">${RS_TERMS.map(t=>`<option>${t}</option>`).join('')}</select></div>
+        <div class="field" style="margin:0;"><label>Term</label><select id="qrTerm" onchange="qrRender()">${RS_TERMS.map(t=>`<option>${t}</option>`).join('')}<option value="">No term (old results)</option></select></div>
       </div>
       <div id="qrMsg"></div>
       <div id="qrGrid"></div>
@@ -2606,7 +2606,7 @@ function renderAdminPanel(){
         ${[...DB.results].sort((a,b)=>(b.session||'').localeCompare(a.session||'') || rsTermRank(a.term) - rsTermRank(b.term)).map(r=>{
           const en = DB.enrollments.find(e=>e.rollNo===r.rollNo && e.session===r.session);
           const stu = en ? DB.students.find(s=>s.id===en.studentId) : null;
-          return `<tr><td class="mono">${esc(r.rollNo)}</td><td>${esc(stu?stu.name:'-')}</td><td class="mono">${esc(r.session)}</td><td>${esc(r.term||'-')}</td><td>${esc(r.className)}</td><td><button class="tag-btn danger" style="padding:4px 10px;font-size:12px;" onclick="deleteResult('${esc(r.id)}')">Remove</button></td></tr>`;
+          return `<tr><td class="mono">${esc(r.rollNo)}</td><td>${esc(stu?stu.name:'-')}</td><td class="mono">${esc(r.session)}</td><td>${esc(r.term||'-')}</td><td>${esc(r.className)}</td><td><button class="tag-btn ghost" style="padding:4px 10px;font-size:12px;" onclick="editResultRecord('${esc(r.id)}')">Edit</button> <button class="tag-btn danger" style="padding:4px 10px;font-size:12px;" onclick="deleteResult('${esc(r.id)}')">Remove</button></td></tr>`;
         }).join('')}
       </table>` : '<div class="empty">No results entered yet.</div>'}
     </div>
@@ -3309,27 +3309,54 @@ function qrRoster(session, cls){
     .sort((a,b)=>String(a.rollNo).localeCompare(String(b.rollNo), undefined, { numeric:true }))
     .map(en=>({ en, st:DB.students.find(s=>s.id === en.studentId) || {} }));
 }
+async function resultAddClassSubject(cls, name){
+  name = (name || '').trim(); if(!cls || !name) return false;
+  if(!DB.classSubjects[cls]) DB.classSubjects[cls] = [];
+  if(!DB.classSubjects[cls].some(x=>x.toLowerCase() === name.toLowerCase())){ DB.classSubjects[cls].push(name); await setData('classSubjects', DB.classSubjects); }
+  return true;
+}
+async function qrAddSubject(){
+  if(!qrSel.cls){ alert('Choose the Class first.'); return; }
+  const name = prompt('Name of the new subject for Class ' + qrSel.cls + ' (for example Drawing):');
+  if(!name || !name.trim()) return;
+  await resultAddClassSubject(qrSel.cls, name); qrRender();
+}
+async function qrRemoveSubject(sb){
+  if(!confirm('Remove "' + sb + '" from the subject list of Class ' + qrSel.cls + '?\n\nMarks already saved for this subject stay in the results (the column keeps showing while marks exist).')) return;
+  DB.classSubjects[qrSel.cls] = (DB.classSubjects[qrSel.cls] || []).filter(x=>x !== sb); await setData('classSubjects', DB.classSubjects); qrRender();
+}
 function qrRender(){
   const g = id => document.getElementById(id), wrap = g('qrGrid'); if(!wrap) return;
   const session = g('qrSession').value.trim(), cls = g('qrClass').value, term = g('qrTerm').value;
   qrSel = { session, cls, term };
   g('qrMsg').innerHTML = '';
   if(!session || !cls){ wrap.innerHTML = '<p class="note-inline">Choose the Session and the Class.</p>'; return; }
-  const subs = DB.classSubjects[cls] || [];
-  if(!subs.length){ wrap.innerHTML = '<p class="note-inline">No subjects are set up for this class yet &mdash; add them in "Manage Subjects by Class" below.</p>'; return; }
+  const subs = DB.classSubjects[cls] || [], termName = term || 'old (no term)';
   const roster = qrRoster(session, cls);
-  if(!roster.length){ wrap.innerHTML = '<p class="note-inline">No students are enrolled in this class for this session.</p>'; return; }
   const recs = {}; roster.forEach(x=>{ const r = pickResultRec(x.en.rollNo, session, term); if(r) recs[x.en.rollNo] = r; });
-  const totals = {}; subs.forEach(sb=>{ let v = ''; Object.keys(recs).some(k=>{ const y = (recs[k].subjects || []).find(z=>z.subject === sb); if(y && y.total !== '' && y.total != null){ v = y.total; return true; } return false; }); totals[sb] = v || '100'; });
+  const extra = []; Object.keys(recs).forEach(k=>(recs[k].subjects || []).forEach(y=>{ if(subs.indexOf(y.subject) < 0 && extra.indexOf(y.subject) < 0) extra.push(y.subject); }));
+  const cols = subs.concat(extra);
+  const addBtn = `<button type="button" class="tag-btn" onclick="qrAddSubject()">+ Add subject</button>`;
+  if(!cols.length){ wrap.innerHTML = `<p class="note-inline">No subjects are set up for this class yet.</p>${addBtn}`; return; }
+  if(!roster.length){ wrap.innerHTML = '<p class="note-inline">No students are enrolled in this class for this session.</p>' + addBtn; return; }
+  const totals = {}; cols.forEach(sb=>{ let v = ''; Object.keys(recs).some(k=>{ const y = (recs[k].subjects || []).find(z=>z.subject === sb); if(y && y.total !== '' && y.total != null){ v = y.total; return true; } return false; }); totals[sb] = v || '100'; });
   const inp = 'width:70px;padding:5px;border:1px solid var(--line);border-radius:6px;font-family:inherit;text-align:center;';
-  wrap.innerHTML = `<div style="overflow-x:auto;"><table id="qrTable">
-    <tr><th class="mono">Roll</th><th>Name</th>${subs.map(sb=>`<th style="text-align:center;">${esc(sb)}</th>`).join('')}<th class="mono">Total</th><th class="mono">%</th></tr>
-    <tr style="background:#f3f7ff;"><td colspan="2"><b>Total marks of the paper</b> <small style="color:var(--muted);">(set once for the whole class)</small></td>${subs.map(sb=>`<td style="text-align:center;"><input type="number" min="1" class="qr-total" data-sub="${esc(sb)}" value="${esc(totals[sb])}" style="${inp}font-weight:700;" oninput="qrCalcAll()"></td>`).join('')}<td></td><td></td></tr>
+  const xbtn = sb => subs.indexOf(sb) >= 0 ? ` <button type="button" title="Remove this subject from the class list" onclick="qrRemoveSubject(this.dataset.sb)" data-sb="${esc(sb)}" style="background:none;border:0;color:#b00020;cursor:pointer;font-size:15px;line-height:1;">&times;</button>` : ' <span title="Not in the class subject list any more; the marks are still saved" style="color:var(--muted);">*</span>';
+  wrap.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px;">${addBtn}<small style="color:var(--muted);">Add a subject that is not in the list (it is added to the subject list of Class ${esc(cls)}). The &times; removes a subject from the list.</small></div>
+  <div style="overflow-x:auto;"><table id="qrTable">
+    <tr><th class="mono">Roll</th><th>Name</th>${cols.map(sb=>`<th style="text-align:center;">${esc(sb)}${xbtn(sb)}</th>`).join('')}<th class="mono">Total</th><th class="mono">%</th></tr>
+    <tr style="background:#f3f7ff;"><td colspan="2"><b>Total marks of the paper</b> <small style="color:var(--muted);">(set once for the whole class)</small></td>${cols.map(sb=>`<td style="text-align:center;"><input type="number" min="1" class="qr-total" data-sub="${esc(sb)}" value="${esc(totals[sb])}" style="${inp}font-weight:700;" oninput="qrCalcAll()"></td>`).join('')}<td></td><td></td></tr>
     ${roster.map(x=>{ const rec = recs[x.en.rollNo], map = {}; ((rec && rec.subjects) || []).forEach(y=>{ map[y.subject] = y.obtained; });
-      return `<tr data-roll="${esc(x.en.rollNo)}"><td class="mono">${esc(x.en.rollNo)}</td><td>${esc(x.st.name || '-')}</td>${subs.map(sb=>`<td style="text-align:center;"><input type="number" min="0" class="qr-in" data-sub="${esc(sb)}" value="${map[sb] != null ? esc(map[sb]) : ''}" style="${inp}" oninput="qrCalc(this.closest('tr'))" onkeydown="qrKey(event,this)"></td>`).join('')}<td class="mono qr-sum"></td><td class="mono qr-pct"></td></tr>`; }).join('')}
+      return `<tr data-roll="${esc(x.en.rollNo)}"><td class="mono">${esc(x.en.rollNo)}</td><td>${esc(x.st.name || '-')}</td>${cols.map(sb=>`<td style="text-align:center;"><input type="number" min="0" class="qr-in" data-sub="${esc(sb)}" value="${map[sb] != null ? esc(map[sb]) : ''}" style="${inp}" oninput="qrCalc(this.closest('tr'))" onkeydown="qrKey(event,this)"></td>`).join('')}<td class="mono qr-sum"></td><td class="mono qr-pct"></td></tr>`; }).join('')}
   </table></div>
-  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;"><button type="button" class="btn-gold" onclick="qrSave()">&#10003; Save the ${esc(term)} results (${roster.length} students)</button><small style="color:var(--muted);">A box left empty is not saved (an old mark in it is removed). Marks above the total are shown in red.</small></div>`;
+  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;"><button type="button" class="btn-gold" onclick="qrSave()">&#10003; Save the ${esc(termName)} results (${roster.length} students)</button><small style="color:var(--muted);">You can change any mark here later and save again. A box left empty is not saved (an old mark in it is removed). Marks above the total are shown in red.</small></div>`;
   qrCalcAll();
+}
+function editResultRecord(id){
+  const r = DB.results.find(x=>x.id === id); if(!r) return;
+  qrSel = { session:r.session, cls:r.className, term:r.term || '' }; qrInit();
+  const w = document.getElementById('qrGrid'); if(w) w.scrollIntoView({ behavior:'smooth', block:'start' });
+  setTimeout(()=>{ const tr = Array.from(document.querySelectorAll('#qrTable tr[data-roll]')).find(t=>t.dataset.roll === String(r.rollNo)); if(tr){ tr.style.outline = '2px solid #2a6df4'; const i = tr.querySelector('.qr-in'); if(i) i.focus(); } }, 250);
 }
 function qrTotals(){ const t = {}; document.querySelectorAll('#qrTable .qr-total').forEach(i=>{ t[i.dataset.sub] = i.value.trim(); }); return t; }
 function qrCalc(tr, totals){
@@ -3351,23 +3378,24 @@ function qrKey(e, el){
   const nx = Array.from(rows[j].querySelectorAll('.qr-in')).find(x=>x.dataset.sub === el.dataset.sub); if(nx){ nx.focus(); nx.select(); }
 }
 async function qrSave(){
-  const session = qrSel.session, cls = qrSel.cls, term = qrSel.term, subs = DB.classSubjects[cls] || [], totals = qrTotals();
+  const session = qrSel.session, cls = qrSel.cls, term = qrSel.term, totals = qrTotals();
   if(!session || !cls){ return; }
+  const cols = Array.from(document.querySelectorAll('#qrTable .qr-total')).map(i=>i.dataset.sub);
   const bad = [], plan = [];
   document.querySelectorAll('#qrTable tr[data-roll]').forEach(tr=>{
     const roll = tr.dataset.roll, entered = {}; let any = false;
     tr.querySelectorAll('.qr-in').forEach(i=>{ const v = i.value.trim(); entered[i.dataset.sub] = v; if(v !== '') any = true; });
     const existing = pickResultRec(roll, session, term);
     if(!any && !existing) return;
-    subs.forEach(sb=>{ const v = entered[sb], tot = Number(totals[sb] || 0); if(v !== '' && (isNaN(Number(v)) || Number(v) < 0 || (tot && Number(v) > tot))) bad.push(roll + ' \u2014 ' + sb + ': ' + v); });
+    cols.forEach(sb=>{ const v = entered[sb], tot = Number(totals[sb] || 0); if(v !== '' && (isNaN(Number(v)) || Number(v) < 0 || (tot && Number(v) > tot))) bad.push(roll + ' \u2014 ' + sb + ': ' + v); });
     plan.push({ roll, entered, existing });
   });
   if(bad.length){ alert('Please correct these marks first (not a number, or more than the total marks):\n\n' + bad.slice(0, 15).join('\n')); return; }
   if(!plan.length){ document.getElementById('qrMsg').innerHTML = '<div class="msg-err">No marks were typed yet.</div>'; return; }
   let saved = 0, removed = 0;
   plan.forEach(p=>{
-    const keepOther = ((p.existing && p.existing.subjects) || []).filter(y=>subs.indexOf(y.subject) < 0);
-    const list = subs.filter(sb=>p.entered[sb] !== '').map(sb=>({ subject:sb, obtained:p.entered[sb], total:totals[sb] || '100' })).concat(keepOther);
+    const keepOther = ((p.existing && p.existing.subjects) || []).filter(y=>cols.indexOf(y.subject) < 0);
+    const list = cols.filter(sb=>p.entered[sb] !== '').map(sb=>({ subject:sb, obtained:p.entered[sb], total:totals[sb] || '100' })).concat(keepOther);
     if(p.existing){
       if(!list.length){ DB.results = DB.results.filter(r=>r.id !== p.existing.id); removed++; }
       else { p.existing.subjects = list; p.existing.className = cls; saved++; }
@@ -3375,7 +3403,7 @@ async function qrSave(){
   });
   await setData('results', DB.results);
   qrRender();
-  document.getElementById('qrMsg').innerHTML = `<div class="msg-ok">Saved &mdash; ${saved} student result${saved===1?'':'s'} for ${esc(term)}, Class ${esc(cls)}, ${esc(session)}${removed ? ' (' + removed + ' emptied result' + (removed===1?'':'s') + ' removed)' : ''}.</div>`;
+  document.getElementById('qrMsg').innerHTML = `<div class="msg-ok">Saved &mdash; ${saved} student result${saved===1?'':'s'} for ${esc(term || 'old (no term)')}, Class ${esc(cls)}, ${esc(session)}${removed ? ' (' + removed + ' emptied result' + (removed===1?'':'s') + ' removed)' : ''}.</div>`;
 }
 function renderResultStudentPicker(){
   const session = document.getElementById('rsSession').value.trim();
@@ -3398,6 +3426,15 @@ function renderResultStudentPicker(){
   }).join('');
   document.getElementById('resultSubjectPicker').innerHTML = '';
 }
+let rsDraft = null;
+function rsCollectDraft(){ const d = {}; document.querySelectorAll('#resultSubjectPicker .ds-subject-row').forEach(row=>{ d[row.dataset.subject] = { checked:row.querySelector('.rs-subject-check').checked, obtained:row.querySelector('.rs-obtained').value, total:row.querySelector('.rs-total').value }; }); return d; }
+async function rsAddSubject(){
+  const inp = document.getElementById('rsNewSubject'), cls = document.getElementById('rsClass').value, name = inp ? inp.value.trim() : '';
+  if(!cls){ alert('Choose the Class first.'); return; }
+  if(!name){ alert('Type the subject name first.'); return; }
+  const draft = rsCollectDraft(); draft[name] = { checked:true, obtained:'', total:'100' };
+  await resultAddClassSubject(cls, name); rsDraft = draft; renderResultSubjectPicker();
+}
 function renderResultSubjectPicker(){
   const className = document.getElementById('rsClass').value;
   const session = document.getElementById('rsSession').value.trim();
@@ -3405,28 +3442,31 @@ function renderResultSubjectPicker(){
   const wrap = document.getElementById('resultSubjectPicker');
   if(!rollNo){ wrap.innerHTML = ''; return; }
   const subs = DB.classSubjects[className] || [];
-  if(!subs.length){
-    wrap.innerHTML = '<p class="note-inline">No subjects set up for this class yet &mdash; add them in "Manage Subjects by Class" above.</p>';
-    return;
-  }
+  const addRow = `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;"><input id="rsNewSubject" placeholder="Add another subject (e.g. Drawing)" style="max-width:260px;padding:8px;border:1px solid var(--line);border-radius:6px;font-family:inherit;"><button type="button" class="tag-btn" onclick="rsAddSubject()">+ Add subject</button><small style="color:var(--muted);">It is also added to the subject list of this class.</small></div>`;
   const existing = pickResultRec(rollNo, session, document.getElementById('rsTerm').value);
   const existingMap = {};
   (existing && existing.subjects || []).forEach(s=>{ existingMap[s.subject] = s; });
-  wrap.innerHTML = `<h4 style="margin:14px 0 8px;font-size:14px;">Subject Marks</h4>` + subs.map(s=>{
-    const ex = existingMap[s];
+  const draft = rsDraft; rsDraft = null;
+  const list = subs.concat(Object.keys(existingMap).filter(x=>subs.indexOf(x) < 0), draft ? Object.keys(draft).filter(x=>subs.indexOf(x) < 0 && !existingMap[x]) : []);
+  if(!list.length){
+    wrap.innerHTML = '<p class="note-inline">No subjects set up for this class yet &mdash; add one below, or use "Manage Subjects by Class".</p>' + addRow;
+    return;
+  }
+  wrap.innerHTML = `<h4 style="margin:14px 0 8px;font-size:14px;">Subject Marks</h4>` + list.map(s=>{
+    const ex = existingMap[s], d = draft && draft[s], on = d ? d.checked : !!ex, ob = d ? d.obtained : (ex ? ex.obtained : ''), tt = d ? d.total : (ex ? ex.total : '');
     return `
     <div class="ds-subject-row" data-subject="${esc(s)}">
       <label style="display:flex;align-items:center;gap:8px;font-weight:600;">
-        <input type="checkbox" class="rs-subject-check" ${ex?'checked':''} onchange="toggleDsSubjectFields(this)"> ${esc(s)}
+        <input type="checkbox" class="rs-subject-check" ${on?'checked':''} onchange="toggleDsSubjectFields(this)"> ${esc(s)}${subs.indexOf(s) < 0 ? ' <small style="font-weight:400;color:var(--muted);">(not in the class list)</small>' : ''}
       </label>
-      <div class="ds-subject-fields" style="display:${ex?'block':'none'};">
+      <div class="ds-subject-fields" style="display:${on?'block':'none'};">
         <div class="row-2">
-          <div class="field"><label>Obtained</label><input type="number" class="rs-obtained" value="${ex?esc(ex.obtained):''}"></div>
-          <div class="field"><label>Total</label><input type="number" class="rs-total" value="${ex?esc(ex.total):''}"></div>
+          <div class="field"><label>Obtained</label><input type="number" class="rs-obtained" value="${esc(ob)}"></div>
+          <div class="field"><label>Total</label><input type="number" class="rs-total" value="${esc(tt)}"></div>
         </div>
       </div>
     </div>`;
-  }).join('');
+  }).join('') + addRow;
 }
 
 function handlePhotoUpload(e){
