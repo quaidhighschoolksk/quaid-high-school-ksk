@@ -154,6 +154,7 @@
   .result-card{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:24px;max-width:560px;}
   .result-head{display:flex;justify-content:space-between;border-bottom:2px solid var(--navy-900);padding-bottom:12px;margin-bottom:16px;}
   .result-head h3{font-size:18px;}
+  .result-head .grade-pill{align-self:flex-start;flex:none;}
   .result-head .id{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);}
   .grade-pill{display:inline-block;background:var(--navy-900);color:var(--gold);font-family:'JetBrains Mono',monospace;font-weight:700;padding:4px 12px;border-radius:20px;font-size:13px;}
 
@@ -274,6 +275,7 @@
   #qrTable tbody tr:focus-within > td{background:#fff6dd;}
   .qr-box.qr-full{position:fixed;inset:0;z-index:9000;background:var(--paper);padding:10px;display:flex;flex-direction:column;}
   .qr-box.qr-full .qr-scroll{flex:1;max-height:none;min-height:0;}
+  #printArea .result-card, #printArea .result-card *{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   table.qr-print{border-collapse:collapse;width:100%;font-size:11px;overflow:visible;}
   table.qr-print th, table.qr-print td{border:1px solid #444;padding:4px 5px;color:#000;background:#fff;}
   table.qr-print th{text-transform:none;letter-spacing:0;font-size:11px;}
@@ -1232,9 +1234,13 @@ function subjectPasses(s){
   if(total<=0) return true;
   return (Number(s.obtained||0)/total)*100 >= PASS_PERCENT;
 }
-function isPassing(subs){
+// Nine and Ten: every subject must be passed. All other classes: only the overall percentage decides.
+const SUBJECT_PASS_CLASSES = ['Nine','Ten'];
+function isPassing(subs, className){
   if(!subs || !subs.length) return false;
-  return subs.every(s=>subjectPasses(s));
+  if(SUBJECT_PASS_CLASSES.indexOf(className) >= 0) return subs.every(s=>subjectPasses(s));
+  const got = subs.reduce((a,s)=>a+Number(s.obtained||0),0), outOf = subs.reduce((a,s)=>a+Number(s.total||0),0);
+  return outOf <= 0 || (got / outOf) * 100 >= PASS_PERCENT;
 }
 // Ranks every student in a class+session by overall percentage (standard
 // competition ranking: tied percentages share the same position).
@@ -1324,19 +1330,7 @@ function getResultMatches(query){
   return outcome;
 }
 
-function lookupResult(){
-  const q = document.getElementById('resultRollInput').value.trim();
-  const out = document.getElementById('resultOutput');
-  if(!q){ out.innerHTML = '<div class="msg-err">Enter the Registration No to search.</div>'; return; }
-  const { matches, blocked } = getResultMatches(q);
-  if(matches.length===0){
-    out.innerHTML = blocked>0
-      ? '<div class="msg-err">A record was found, but the result hasn\'t been made available yet. Please contact the school office.</div>'
-      : '<div class="msg-err">No record found. Check the Registration No and try again.</div>';
-    return;
-  }
-
-  out.innerHTML = matches.map((m,idx)=>{
+function resultCardHTML(m, idx){
     const subs = m.subjects || [];
     const photoImg = studentPhotoHTML((m.student && m.student.photo) || '', 56, 68);
     if(subs.length===0){
@@ -1345,10 +1339,10 @@ function lookupResult(){
     const total = subs.reduce((a,s)=>a+Number(s.obtained||0),0);
     const outOf = subs.reduce((a,s)=>a+Number(s.total||0),0);
     const pct = outOf? ((total/outOf)*100).toFixed(1) : '0.0';
-    const passResult = isPassing(subs);
+    const passResult = isPassing(subs, m.className);
     const posInfo = getPositionFor(m.rollNo, m.className, m.session, m.term || '');
     return `
-    <div class="result-card" id="resultCard-${idx}" style="margin-bottom:12px;">
+    <div class="result-card" id="resultCard-${idx}" style="margin-bottom:12px;break-inside:avoid;">
       ${schoolBrandHTML('Result Card')}
       <div class="result-head">
         <div style="display:flex;gap:12px;align-items:center;">
@@ -1356,6 +1350,7 @@ function lookupResult(){
           <div>
             <h3>${esc((m.student&&m.student.name)||'-')} &mdash; Session ${esc(m.session)}${m.term ? ' &mdash; ' + esc(m.term) : ''}</h3>
             <div class="id">Class ${esc(m.className)} &middot; Roll No ${esc(m.rollNo)}</div>
+            <div class="id">Father: ${esc((m.student&&m.student.fatherName)||'-')}</div>
           </div>
         </div>
         <span class="grade-pill">${computeGrade(pct)}</span>
@@ -1369,7 +1364,34 @@ function lookupResult(){
         <span>Position: <span class="mono">${posInfo ? posInfo.position+' of '+posInfo.outOf : '-'}</span></span>
         <span style="color:${passResult?'var(--success)':'var(--danger)'};">${passResult?'PASS':'FAIL'}</span>
       </p>
-    </div>
+    </div>`;
+}
+async function printResultCards(cards){                    // waits for the photos, then prints
+  await Promise.all(cards.map(c=>{ const src = c.student && c.student.photo; if(!src) return null; const im = new Image(); im.src = src; return Promise.race([im.decode().catch(()=>{}), new Promise(r=>setTimeout(r, 4000))]); }));
+  printHTML(cards.map((c,i)=>resultCardHTML(c, 'p' + i)).join(''));
+}
+function printOneCard(id){
+  const r = DB.results.find(x=>x.id === id); if(!r) return;
+  const en = DB.enrollments.find(e=>e.rollNo === r.rollNo && e.session === r.session);
+  const student = (en && DB.students.find(x=>x.id === en.studentId)) || {};
+  printResultCards([{ rollNo:r.rollNo, session:r.session, className:r.className, term:r.term || '', subjects:r.subjects || [], student }]);
+}
+function lookupResult(){
+  const q = document.getElementById('resultRollInput').value.trim();
+  const out = document.getElementById('resultOutput');
+  if(!q){ out.innerHTML = '<div class="msg-err">Enter the Registration No to search.</div>'; return; }
+  const { matches, blocked } = getResultMatches(q);
+  if(matches.length===0){
+    out.innerHTML = blocked>0
+      ? '<div class="msg-err">A record was found, but the result hasn\'t been made available yet. Please contact the school office.</div>'
+      : '<div class="msg-err">No record found. Check the Registration No and try again.</div>';
+    return;
+  }
+
+  out.innerHTML = matches.map((m,idx)=>{
+    const card = resultCardHTML(m, idx);
+    if(!(m.subjects || []).length) return card;
+    return card + `
     <button class="tag-btn ghost" style="margin-bottom:20px;" onclick="printHTML(document.getElementById('resultCard-${idx}').outerHTML)">Print This Result</button>`;
   }).join('');
 }
@@ -2178,7 +2200,7 @@ function renderGazette(){
     const outOf = r.subs.reduce((a,s)=>a+Number(s.total||0),0);
     const pct = outOf ? ((total/outOf)*100).toFixed(1) : '0.0';
     const posInfo = getPositionFor(r.rollNo, className, session);
-    const passResult = isPassing(r.subs);
+    const passResult = isPassing(r.subs, className);
     return `<tr>
       <td class="mono">${esc(r.rollNo)}</td>
       <td>${esc(r.name)}</td>
@@ -2224,7 +2246,7 @@ function buildPortalRecordHTML0(student, scope){
       const outOf = subs.reduce((a,s)=>a+Number(s.total||0),0);
       const pct = outOf ? ((total/outOf)*100).toFixed(1) : '0.0';
       const posInfo = getPositionFor(m.rollNo, m.className, m.session);
-      const passResult = isPassing(subs);
+      const passResult = isPassing(subs, m.className);
       resultHTML = `<table>
         <tr><th>Subject</th><th class="mono">Obtained</th><th class="mono">Total</th><th>Result</th></tr>
         ${subs.map(s=>`<tr><td>${esc(s.subject)}</td><td class="mono">${esc(s.obtained)}</td><td class="mono">${esc(s.total)}</td><td style="color:${subjectPasses(s)?'var(--success)':'var(--danger)'};font-weight:700;">${subjectPasses(s)?'Pass':'Fail'}</td></tr>`).join('')}
@@ -2396,7 +2418,7 @@ function adminViewSlip(enrollmentId){
     const outOf = subs.reduce((a,s)=>a+Number(s.total||0),0);
     const pct = outOf ? ((total/outOf)*100).toFixed(1) : '0.0';
     const posInfo = getPositionFor(m.rollNo, m.className, m.session);
-    const passResult = isPassing(subs);
+    const passResult = isPassing(subs, m.className);
     resultHTML = `<table>
       <tr><th>Subject</th><th class="mono">Obtained</th><th class="mono">Total</th><th>Result</th></tr>
       ${subs.map(s=>`<tr><td>${esc(s.subject)}</td><td class="mono">${esc(s.obtained)}</td><td class="mono">${esc(s.total)}</td><td style="color:${subjectPasses(s)?'var(--success)':'var(--danger)'};font-weight:700;">${subjectPasses(s)?'Pass':'Fail'}</td></tr>`).join('')}
@@ -3364,19 +3386,13 @@ function qrPrint(kind, session, cls, term){                 // prints the SAVED 
   const rows = qrResultRows(session, cls, term);
   if(!rows.length){ alert('No saved results for this class and term yet. Save the marks first.'); return; }
   if(kind !== 'cards'){ printHTML(qrSheetHTML(session, cls, term), true); return; }
-  const title = 'Class ' + cls + ' \u00b7 ' + (term || 'Result') + ' \u00b7 Session ' + session;
-  printHTML(rows.map(r=>`<div class="result-card" style="break-inside:avoid;margin:0 auto 14px;padding:16px;">
-    ${schoolBrandHTML('Result Card - ' + title)}
-    <p style="margin:0 0 8px;"><b>${esc(r.st.name || '-')}</b> &middot; Father: ${esc(r.st.fatherName || '-')} &middot; Roll No ${esc(r.roll)}</p>
-    <table class="qr-print"><tr><th>Subject</th><th>Obtained</th><th>Total</th><th>Result</th></tr>${r.subs.map(y=>`<tr><td>${esc(y.subject)}</td><td>${esc(y.obtained)}</td><td>${esc(y.total)}</td><td>${subjectPasses(y) ? 'Pass' : 'Fail'}</td></tr>`).join('')}</table>
-    <p style="margin:10px 0 0;font-weight:700;">Total: ${r.got} / ${r.outOf} &middot; ${r.pct}% &middot; Grade ${computeGrade(r.pct)} &middot; Position: ${esc(r.pos)} &middot; ${r.pass}</p>
-  </div>`).join(''));
+  printResultCards(rows.map(r=>({ rollNo:r.roll, session, className:cls, term, subjects:r.subs, student:r.st })));
 }
 function qrResultRows(session, cls, term){
   return qrRoster(session, cls).map(x=>({ x, rec:pickResultRec(x.en.rollNo, session, term) })).filter(r=>r.rec && (r.rec.subjects || []).length).map(r=>{
     const subs = r.rec.subjects, got = subs.reduce((a,y)=>a+Number(y.obtained||0),0), outOf = subs.reduce((a,y)=>a+Number(y.total||0),0);
     const pct = outOf ? (got / outOf * 100).toFixed(1) : '0.0', p = getPositionFor(r.x.en.rollNo, cls, session, term);
-    return { roll:r.x.en.rollNo, st:r.x.st, subs, got, outOf, pct, pos:p ? p.position : '-', pass:isPassing(subs) ? 'PASS' : 'FAIL' };
+    return { roll:r.x.en.rollNo, st:r.x.st, subs, got, outOf, pct, pos:p ? p.position : '-', pass:isPassing(subs, cls) ? 'PASS' : 'FAIL' };
   });
 }
 function qrSheetHTML(session, cls, term){
@@ -3439,7 +3455,7 @@ function allResultsHTML(){
             const en = DB.enrollments.find(e=>e.rollNo === r.rollNo && e.session === r.session);
             const stu = en ? DB.students.find(x=>x.id === en.studentId) : null;
             const pos = getPositionFor(r.rollNo, r.className, r.session, r.term || '');
-            return `<tr><td class="mono">${esc(r.rollNo)}</td><td>${esc(stu ? stu.name : '-')}</td><td class="mono" style="white-space:nowrap;">${pos ? esc(pos.position) + (pos.manual ? ' *' : '') : '-'} <button type="button" class="tag-btn ghost" style="padding:2px 8px;font-size:11px;" onclick="editPosition('${esc(r.id)}')">Change</button></td><td style="white-space:nowrap;"><button type="button" class="tag-btn ghost" style="${small}" onclick="editResultRecord('${esc(r.id)}')">Edit</button> <button type="button" class="tag-btn danger" style="${small}" onclick="deleteResult('${esc(r.id)}')">Remove</button></td></tr>`;
+            return `<tr><td class="mono">${esc(r.rollNo)}</td><td>${esc(stu ? stu.name : '-')}</td><td class="mono" style="white-space:nowrap;">${pos ? esc(pos.position) + (pos.manual ? ' *' : '') : '-'} <button type="button" class="tag-btn ghost" style="padding:2px 8px;font-size:11px;" onclick="editPosition('${esc(r.id)}')">Change</button></td><td style="white-space:nowrap;"><button type="button" class="tag-btn ghost" style="${small}" onclick="printOneCard('${esc(r.id)}')">Card</button> <button type="button" class="tag-btn ghost" style="${small}" onclick="editResultRecord('${esc(r.id)}')">Edit</button> <button type="button" class="tag-btn danger" style="${small}" onclick="deleteResult('${esc(r.id)}')">Remove</button></td></tr>`;
           }).join('')}
         </table></div>
       </details>`;
